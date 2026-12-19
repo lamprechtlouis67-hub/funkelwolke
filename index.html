@@ -35,7 +35,8 @@ button.main{background:linear-gradient(90deg,#3a2d86,#6a2d86);border-color:#8f6a
 
 <div id="intro"><div class="card">
  <h1>Funkelwolke</h1>
- <p>Tausende leuchtende Partikel schweben vor dir. Greife sie mit bloßen Händen, drücke sie weg, ziehe ein kleines Schwarzes Loch auf oder forme sie zu Ringen, Spiralen und Herzen.</p>
+ <p>Die Partikel schweben ruhig. Schiebe sie mit der Handfläche oder den Fingern. Sie federn kurz nach und bleiben dann an ihrem neuen Platz.</p>
+ <label class="chk"><input type="checkbox" id="startFollow"> Hand folgen</label>
  <button id="bVR" class="main" type="button" disabled>In VR starten</button>
  <button id="bAR" class="main" type="button" disabled>Mixed Reality starten (Passthrough)</button>
  <button id="bDesk" type="button">Am Bildschirm ausprobieren</button>
@@ -44,6 +45,7 @@ button.main{background:linear-gradient(90deg,#3a2d86,#6a2d86);border-color:#8f6a
 
 <aside id="ui" class="card" hidden>
  <h2>Funkelwolke</h2>
+ <label class="chk"><input type="checkbox" id="follow"> Hand folgen</label>
  <div id="sliders" style="display:contents"></div>
  <label>Form <select id="shape"></select></label>
  <label>Farbe <select id="color"></select></label>
@@ -65,7 +67,7 @@ const $=id=>document.getElementById(id);
 const MAXN=14000;
 const SHAPES=["Kugel","Ring","Spirale","Herz","Welle"];
 const COLORS=["Regenbogen","Einfarbig","Zufall","Tempo","Abstand"];
-const S={count:6000,size:.012,attract:1,repel:1,gravity:.08,sens:1,turb:.4,hue:.52,color:0,shape:0,keep:false};
+const S={follow:false,bounce:1,count:6000,size:.012,attract:1,repel:1,gravity:.08,sens:1,turb:.4,hue:.52,color:0,shape:0,keep:false};
 let springBoost=0;
 
 /* ---------- Szene ---------- */
@@ -99,7 +101,7 @@ function shapePoint(s,i,n,o){const a=R1[i],b=R2[i],c=R3[i],t=i/n;
 const tmpO=[0,0,0];
 function computeHome(from=0){for(let i=from;i<MAXN;i++){shapePoint(S.shape,i,MAXN,tmpO);Hm[i*3]=tmpO[0];Hm[i*3+1]=tmpO[1];Hm[i*3+2]=tmpO[2]}}
 function spawn(i){const j=i*3;P[j]=center.x+Hm[j]+(Math.random()-.5)*.01;P[j+1]=center.y+Hm[j+1]+(Math.random()-.5)*.01;P[j+2]=center.z+Hm[j+2]+(Math.random()-.5)*.01;V[j]=V[j+1]=V[j+2]=0;G[i]=-1}
-function resetAll(){computeHome();for(let i=0;i<MAXN;i++)spawn(i);for(const h of hands)h.grabbing=false}
+function resetAll(){clearTouch();computeHome();for(let i=0;i<MAXN;i++)spawn(i);for(const h of hands)h.grabbing=false}
 
 const geo=new THREE.BufferGeometry();
 const posAttr=new THREE.BufferAttribute(P,3);posAttr.setUsage(THREE.DynamicDrawUsage);
@@ -171,15 +173,75 @@ const rgb=[0,0,0];
 function hsv(h,s,v){h-=Math.floor(h);const k=h*6,i=Math.floor(k),f=k-i,p=v*(1-s),q=v*(1-s*f),t=v*(1-s*(1-f));
  switch(i%6){case 0:rgb[0]=v;rgb[1]=t;rgb[2]=p;break;case 1:rgb[0]=q;rgb[1]=v;rgb[2]=p;break;case 2:rgb[0]=p;rgb[1]=v;rgb[2]=t;break;case 3:rgb[0]=p;rgb[1]=q;rgb[2]=v;break;case 4:rgb[0]=t;rgb[1]=p;rgb[2]=v;break;default:rgb[0]=v;rgb[1]=p;rgb[2]=q}}
 
+// Each contact shifts a permanent rest point. Only the small elastic offset rebounds.
+const rest=new Float32Array(P.length),moving=new Uint8Array(MAXN);
+const probes=Array.from({length:12},()=>({valid:false}));
+function clearTouch(){
+ moving.fill(0);V.fill(0);G.fill(-1);springBoost=0;
+ for(const p of probes)p.valid=false;
+ for(const h of hands){h.hasPrev=false;h.vel.set(0,0,0);h.grabbing=false}
+}
+function setFollow(value){S.follow=value;clearTouch();syncUI()}
+function readContacts(dt){
+ for(let q=0;q<12;q++){
+  const h=hands[q<6?0:1],m=q%6,p=probes[q],pt=h.pts[m];
+  p.live=false;
+  if(!h.active||m>=h.np||h.menuTouch||(h.src==='mouse'&&(!desk.down||desk.orbit))){p.valid=false;continue}
+  const dx=pt.x-p.x,dy=pt.y-p.y,dz=pt.z-p.z,d2=dx*dx+dy*dy+dz*dz;
+  const fresh=!p.valid||p.src!==h.src||d2>.0225;
+  if(!fresh&&d2<.00000144)continue;
+  p.valid=true;p.src=h.src;p.x=pt.x;p.y=pt.y;p.z=pt.z;
+  if(fresh||dt<=0)continue;
+  p.live=true;p.dx=dx;p.dy=dy;p.dz=dz;p.d2=d2;
+  p.r=(h.src==='hand'?(m===5?.063:.022):.076)+S.size*.5;
+ }
+}
+function touchStep(dt){
+ readContacts(dt);
+ const decay=Math.exp(-10*dt),cs=Math.cos(15*dt),sn=Math.sin(15*dt)/15;
+ for(let i=0;i<S.count;i++){
+  const j=i*3,x=P[j],y=P[j+1],z=P[j+2];
+  let push=0,bx=0,by=0,bz=0;
+  for(let q=0;q<12;q++){
+   const p=probes[q];if(!p.live)continue;
+   const ex=x-p.x,ey=y-p.y,ez=z-p.z;
+   const back=Math.max(0,Math.min(1,-(ex*p.dx+ey*p.dy+ez*p.dz)/p.d2));
+   const a=ex+back*p.dx,b=ey+back*p.dy,c=ez+back*p.dz;
+   const d2=a*a+b*b+c*c;
+   if(d2>=p.r*p.r)continue;
+   // Ignore retreating fingers, including the back half of a stationary palm.
+   const len=Math.sqrt(p.d2),forward=(ex*p.dx+ey*p.dy+ez*p.dz)/len;
+   if(forward+len<0)continue;
+   const amount=Math.min(2,S.sens)*(.55+.55*(1-d2/(p.r*p.r)));
+   if(amount*len>push){push=amount*len;bx=p.dx*amount;by=p.dy*amount;bz=p.dz*amount}
+  }
+  if(push>0){
+   const kick=Math.min(1.8,push/dt)*.36*S.bounce/push;
+   rest[j]=x+bx;rest[j+1]=y+by;rest[j+2]=z+bz;
+   for(let k=j;k<j+3;k++){V[k]=(rest[k]-P[k])*kick;P[k]=rest[k]}
+   moving[i]=1;
+  }else if(moving[i]){
+   let energy=0;
+   for(let k=j;k<j+3;k++){
+    const u=P[k]-rest[k],v=V[k];
+    P[k]=rest[k]+decay*(u*cs+(v+10*u)*sn);
+    V[k]=decay*(v*cs-(10*v+325*u)*sn);
+    energy+=Math.abs(P[k]-rest[k])+Math.abs(V[k])*.05;
+   }
+   if(energy<.00006){moving[i]=0;for(let k=j;k<j+3;k++){V[k]=0;P[k]=rest[k]}}
+  }
+ }
+}
 function step(dt,t){
  dt=Math.min(dt,.033);simT=t;const n=S.count;
  if(springBoost>0)springBoost-=dt;
  const k=springBoost>0?1.3:(S.keep?.012:.85),damp=S.keep?.8:1.3,dmp=Math.exp(-damp*dt);
- hands.forEach(updateGrab);
+ if(S.follow)hands.forEach(updateGrab);else touchStep(dt);
  const AH=hands.filter(h=>h.active&&!(h.src==="none"));
  const cx=center.x,cy=center.y,cz=center.z,sens=S.sens,mode=S.color,hueS=S.hue;
  for(let i=0;i<n;i++){
   const j=i*3;let px=P[j],py=P[j+1],pz=P[j+2],vx=V[j],vy=V[j+1],vz=V[j+2];
+  if(S.follow){
   let ax=0,ay=-S.gravity,az=0;
   const gi=G[i];
   if(gi>=0){const h=hands[gi];ax=(h.pp.x+GO[j]-px)*140-vx*16;ay=(h.pp.y+GO[j+1]-py)*140-vx*0-vy*16;az=(h.pp.z+GO[j+2]-pz)*140-vz*16}
@@ -208,6 +270,7 @@ function step(dt,t){
   const sp2=vx*vx+vy*vy+vz*vz;if(sp2>25){const f=5/Math.sqrt(sp2);vx*=f;vy*=f;vz*=f}
   px+=vx*dt;py+=vy*dt;pz+=vz*dt;
   P[j]=px;P[j+1]=py;P[j+2]=pz;V[j]=vx;V[j+1]=vy;V[j+2]=vz;
+  }
   /* Farbe */
   const spd=Math.sqrt(vx*vx+vy*vy+vz*vz),br=.55+Math.min(spd,2)*.22;
   if(mode===0)hsv(i/MAXN*1.0+t*.04,.75,br);
@@ -222,6 +285,9 @@ function step(dt,t){
 
 /* ---------- Schwebendes Menü (Fingertipp) ---------- */
 const BTN=[
+ {l:()=>"Hand folgen",v:()=>S.follow?"AN":"AUS",a:()=>setFollow(!S.follow)},
+ {l:()=>"Nachfedern",v:()=>["aus","leicht","mehr"][S.bounce],a:()=>{S.bounce=(S.bounce+1)%3}},
+ {l:()=>"Schub",v:()=>S.sens.toFixed(2),a:()=>{S.sens=S.sens>=1.99?.5:Math.min(2,S.sens+.25);syncUI()}},
  {l:()=>"Form",v:()=>SHAPES[S.shape],a:()=>setShape((S.shape+1)%SHAPES.length)},
  {l:()=>"Farbe",v:()=>COLORS[S.color],a:()=>setColor((S.color+1)%COLORS.length)},
  {l:()=>"Formen merken",v:()=>S.keep?"an":"aus",a:()=>setKeep(!S.keep)},
@@ -234,7 +300,7 @@ const BTN=[
  {l:()=>"Neu",v:()=>"zurücksetzen",a:()=>resetAll()},
  {l:()=>"Hierher",v:()=>"Wolke holen",a:()=>recenter()},
  {l:()=>"Beenden",v:()=>"VR / MR wählen",a:()=>endSession()}];
-const PC=3,PR=4,PW=.36,PH=.48,pcv=document.createElement("canvas");pcv.width=540;pcv.height=720;
+const PC=3,PR=5,PW=.36,PH=.48,pcv=document.createElement("canvas");pcv.width=540;pcv.height=720;
 const pctx=pcv.getContext("2d"),ptex=new THREE.CanvasTexture(pcv);
 const panel=new THREE.Mesh(new THREE.PlaneGeometry(PW,PH),new THREE.MeshBasicMaterial({map:ptex,transparent:true,depthWrite:false}));
 panel.visible=false;scene.add(panel);
@@ -242,24 +308,24 @@ let hover=-1,flash=-1,flashT=0,panelDirty=true;
 function drawPanel(){const c=pctx,W=pcv.width,H=pcv.height;c.clearRect(0,0,W,H);
  c.fillStyle="rgba(18,14,40,.88)";c.beginPath();c.roundRect?c.roundRect(0,0,W,H,36):c.rect(0,0,W,H);c.fill();
  const cw=(W-48)/PC,ch=(H-48)/PR;c.textAlign="center";
- BTN.forEach((b,i)=>{const x=24+(i%PC)*cw,y=24+Math.floor(i/PC)*ch;
+ BTN.forEach((b,i)=>{const muted=S.follow?i===1:[5,9,10,11].includes(i);c.globalAlpha=muted?.35:1;const x=24+(i%PC)*cw,y=24+Math.floor(i/PC)*ch;
   c.fillStyle=i===flash?"#7cf0d4":i===hover?"#5a46c0":"#2a2158";c.beginPath();c.roundRect?c.roundRect(x+6,y+6,cw-12,ch-12,22):c.rect(x+6,y+6,cw-12,ch-12);c.fill();
   c.strokeStyle="#6a58c8";c.lineWidth=2;c.stroke();
-  c.fillStyle=i===flash?"#102a24":"#a79fcf";c.font="600 24px system-ui,sans-serif";c.fillText(b.l(),x+cw/2,y+ch*.38);
-  c.fillStyle=i===flash?"#102a24":"#f1ecff";c.font="700 "+(b.v().length>9?24:34)+"px system-ui,sans-serif";c.fillText(b.v(),x+cw/2,y+ch*.7)});
- ptex.needsUpdate=true}
+  c.fillStyle=i===flash?"#102a24":"#a79fcf";c.font="600 24px system-ui,sans-serif";c.fillText(b.l(),x+cw/2,y+ch*.38,cw-20);
+  c.fillStyle=i===flash?"#102a24":"#f1ecff";c.font="700 "+(b.v().length>9?24:34)+"px system-ui,sans-serif";c.fillText(b.v(),x+cw/2,y+ch*.7,cw-20)});
+ c.globalAlpha=1;ptex.needsUpdate=true}
 const lp=new THREE.Vector3(),armed=[true,true];
 function updatePanel(dt){
- if(!panel.visible)return;
+ for(const h of hands)h.menuTouch=false; if(!panel.visible)return;
  if(flashT>0){flashT-=dt;if(flashT<=0){flash=-1;panelDirty=true}}
  let hv=-1;
  for(let i=0;i<2;i++){const h=hands[i];if(!h.active)continue;
   const tip=h.src==="hand"?h.pts[1]:h.palm;lp.copy(tip);panel.worldToLocal(lp);
   const inside=Math.abs(lp.x)<PW/2&&Math.abs(lp.y)<PH/2;
-  if(lp.z>.035||!inside)armed[i]=true;
+  h.menuTouch=inside&&Math.abs(lp.z)<.11;  if(lp.z>.035||!inside)armed[i]=true;
   if(inside&&lp.z<.09&&lp.z>-.05){const u=(lp.x+PW/2)/PW,v=1-(lp.y+PH/2)/PH,cx=Math.floor((u*pcv.width-24)/((pcv.width-48)/PC)),cy=Math.floor((v*pcv.height-24)/((pcv.height-48)/PR));
    if(cx>=0&&cx<PC&&cy>=0&&cy<PR){const idx=cy*PC+cx;hv=idx;
-    if(armed[i]&&lp.z<.012){armed[i]=false;BTN[idx].a();flash=idx;flashT=.25;panelDirty=true;tone(idx)}}}}
+    if(armed[i]&&lp.z<.012&&!(S.follow?idx===1:[5,9,10,11].includes(idx))){armed[i]=false;BTN[idx].a();flash=idx;flashT=.25;panelDirty=true;tone(idx)}}}}
  if(hv!==hover){hover=hv;panelDirty=true}
  if(panelDirty){drawPanel();panelDirty=false}
 }
@@ -276,14 +342,20 @@ $("shape").innerHTML=SHAPES.map((s,i)=>`<option value="${i}">${s}</option>`).joi
 $("color").innerHTML=COLORS.map((s,i)=>`<option value="${i}">${s}</option>`).join("");
 $("shape").onchange=e=>setShape(+e.target.value);$("color").onchange=e=>setColor(+e.target.value);
 $("keep").onchange=e=>setKeep(e.target.checked);$("bReset").onclick=()=>resetAll();$("bMenu").onclick=()=>{endSession();showIntro()};
+$("follow").onchange=$("startFollow").onchange=e=>setFollow(e.target.checked);
+const classicHint=$("hint").textContent;
 function syncUI(){for(const k in sliderEls){const {el,out,fmt}=sliderEls[k];let v=S[k];el.value=k==="size"?v*1000:v;out.textContent=fmt(v)}
+ $("follow").checked=$("startFollow").checked=S.follow;
+ $("hint").textContent=S.follow?classicHint:"Linke Maustaste halten und schieben · Rechts ziehen zum Drehen · Mausrad zum Zoomen";
+ for(const k of ["attract","repel","gravity","turb"])sliderEls[k].el.closest("label").hidden=!S.follow;
+ $("keep").closest("label").hidden=!S.follow;
  $("shape").value=S.shape;$("color").value=S.color;$("keep").checked=S.keep;mat.uniforms.uSize.value=S.size;panelDirty=true}
-function setShape(s){S.shape=s;computeHome();springBoost=3;syncUI()}
+function setShape(s){S.shape=s;computeHome();if(S.follow)springBoost=3;else resetAll();syncUI()}
 function setColor(c){S.color=c;syncUI()}
 function setKeep(b){S.keep=b;syncUI()}
 function setSize(v){S.size=Math.max(.004,Math.min(.03,v));syncUI()}
-function setCount(n){n=Math.max(2000,Math.min(MAXN,Math.round(n)));if(n>S.count)for(let i=S.count;i<n;i++)spawn(i);S.count=n;syncUI()}
-function recenter(){const p=new THREE.Vector3(),d=new THREE.Vector3();camera.getWorldPosition(p);camera.getWorldDirection(d);d.y=0;if(d.lengthSq()<1e-4)d.set(0,0,-1);d.normalize();
+function setCount(n){n=Math.max(2000,Math.min(MAXN,Math.round(n)));if(n>S.count)for(let i=S.count;i<n;i++){spawn(i);moving[i]=0}S.count=n;syncUI()}
+function recenter(){if(!S.follow)clearTouch();const p=new THREE.Vector3(),d=new THREE.Vector3();camera.getWorldPosition(p);camera.getWorldDirection(d);d.y=0;if(d.lengthSq()<1e-4)d.set(0,0,-1);d.normalize();
  const nc=p.clone().addScaledVector(d,.55);nc.y=Math.max(.9,p.y-.12);const off=nc.clone().sub(center);center.copy(nc);
  for(let i=0;i<MAXN;i++){P[i*3]+=off.x;P[i*3+1]+=off.y;P[i*3+2]+=off.z}}
 function placePanel(){const p=new THREE.Vector3(),d=new THREE.Vector3();camera.getWorldPosition(p);camera.getWorldDirection(d);d.y=0;if(d.lengthSq()<1e-4)d.set(0,0,-1);d.normalize();
@@ -335,7 +407,7 @@ addEventListener("resize",resize);resize();
 const clock=new THREE.Clock();let tot=0;
 renderer.setAnimationLoop(()=>{const dt=Math.min(clock.getDelta(),.05);tot+=dt;
  if(renderer.xr.isPresenting){dot.visible=false;readXR(0,dt);readXR(1,dt);updatePanel(dt);drawHands()}
- else{deskFrame(dt);handMesh.forEach(m=>m.count=0)}
+ else{deskFrame(dt);for(const h of hands)h.menuTouch=false;handMesh.forEach(m=>m.count=0)}
  step(dt,tot);renderer.render(scene,camera)});
 
 /* ---------- Start ---------- */
