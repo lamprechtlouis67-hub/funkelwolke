@@ -2,7 +2,7 @@
 <html lang="de">
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
-<title>Funkelwolke · Mondflut</title>
+<title>Funkelwolke · Mondflut · Höhenabgleich</title>
 
 <style>
 /* Layout: Vollbild-Canvas, links ein schmales Glas-Panel, mittig das Startfenster */
@@ -402,7 +402,7 @@ function touchStep(dt){
 }
 function step(dt,t){
  dt=Math.min(dt,.033);simT=t;const n=S.count;mat.uniforms.clock.value=t;
- const bounceRoom=roomEnabled&&room.length>0;
+ const bounceRoom=roomEnabled&&(room.length>0||xrMode==='immersive-ar'&&(fallbackFloor||Ht.floor!==null||Ht.height!==null));
  if(bounceRoom)prevP.set(P);
  if(springBoost>0)springBoost-=dt;
  const k=springBoost>0?1.3:(S.keep?.012:bounceRoom?.39:.85),damp=S.keep?.8:1.3,dmp=Math.exp(-damp*dt);
@@ -484,7 +484,7 @@ function removeLines(){
 }
 function tellRoom(s){noteRoom=s;untilNote=tot+3;panelDirty=true}
 function clearGeo(){room=[];big=[];cells.clear()}
-function emptyRoom(){
+function emptyRoom(){resetHeight();scanDirty=false;meshHasFloor=false;
  clearGeo();surfaces.length=0;removeLines();outlines.visible=false;
  scanCache.clear();scanAt=scanEpoch=0; fallbackFloor=false; points.visible=true;roomEnabled=true;selected=0;sourceMode=0;review=frozen=attempted=roomLock=false;manual=null;noteRoom='';scanAt=0;panelDirty=true
 }
@@ -547,6 +547,243 @@ function openReview(){
  review=true;manual=null;roomEnabled=true;frozen=false;scanAt=0;
  clearTouch();charging=launched=magic=0;points.visible=false;rebuild()
 }
+// Vertical registration. XR poses, controllers and hand-placed objects remain in local-floor.
+// Native scene vertices in scanCache stay untouched, even during repeated scans.
+const heightState={
+ floor:null,height:null,base:0,top:null,baseKnown:false,baseRank:0,topRank:0,editing:false,
+ source:null,kind:'',hold:0,samples:[],latched:false,lastA:false,drawAt:0,feedback:'',progress:0,alertUntil:0
+};
+const Ht=heightState;
+const levelFloor=()=>Ht.floor??Ht.base;
+const levelHeight=()=>Ht.height??(Ht.top===null?null:Ht.top-Ht.base);
+const cmText=m=>m===null?'–':Math.round(m*100)+' cm';
+const gripLift=.035; // Initial centre-to-contact estimate with the controller laid flat, adjustable in UI.
+const heightFloorGrid=new THREE.GridHelper(4,16,0xffdc87,0x55ecd8);
+const heightTopGrid=new THREE.GridHelper(4,16,0xffcf77,0xffc06c);
+const calibrationDot=new THREE.Mesh(new THREE.SphereGeometry(.023,16,10),new THREE.MeshBasicMaterial({color:0xffe6a3,depthTest:false,depthWrite:false,transparent:true}));
+const rayGeometry=new THREE.BufferGeometry().setFromPoints([vec(),vec()]);
+const heightRay=new THREE.Line(rayGeometry,new THREE.LineBasicMaterial({color:0xffebad,depthTest:false,depthWrite:false,transparent:true,opacity:.85}));
+const hCanvas=document.createElement('canvas');hCanvas.width=640;hCanvas.height=112;
+const hCtx=hCanvas.getContext('2d'),hTex=new THREE.CanvasTexture(hCanvas);
+hTex.generateMipmaps=false;hTex.minFilter=THREE.LinearFilter;
+const heightBadge=new THREE.Mesh(new THREE.PlaneGeometry(.42,.0735),new THREE.MeshBasicMaterial({map:hTex,depthTest:false,depthWrite:false,transparent:true}));
+for(const o of [heightFloorGrid,heightTopGrid,calibrationDot,heightRay,heightBadge]){
+ o.visible=false;o.frustumCulled=false;o.renderOrder=o===heightBadge?111:108;scene.add(o)
+}
+for(const g of [heightFloorGrid,heightTopGrid]){g.material.transparent=true;g.material.opacity=.58;g.material.depthWrite=false}
+function resetHeight(){
+ Object.assign(Ht,{floor:null,height:null,base:0,top:null,baseKnown:false,baseRank:0,topRank:0,editing:false,kind:'',source:null,latched:false,lastA:false,hold:0,progress:0,feedback:'',alertUntil:0,drawAt:0});
+ Ht.samples.length=0;
+ for(const o of [heightFloorGrid,heightTopGrid,calibrationDot,heightRay,heightBadge])o.visible=false
+}
+function resetSurvey(){
+ Ht.baseRank=Ht.topRank=0;Ht.baseKnown=false;Ht.base=0;Ht.top=null
+}
+function surveyLevels(){
+ // Use semantic reference planes first, then structural limits and broad horizontal mesh patches.
+ let floor=null,top=null,lowRank=0,highRank=0,areaLow=0,areaHigh=0;
+ function offer(y,isTop,rank,area){
+  if(!Number.isFinite(y))return;
+  if(isTop){if(rank>highRank||rank===highRank&&area>areaHigh){top=y;highRank=rank;areaHigh=area}}
+  else if(rank>lowRank||rank===lowRank&&area>areaLow){floor=y;lowRank=rank;areaLow=area}
+ }
+ for(const r of scanCache.values()){
+  if(r.mesh)continue;
+  const p=r.p;let lo=Infinity,hi=-Infinity,a=0,sum=0;
+  for(let i=0;i<p.length;i++){
+   const v=p[i],q=p[(i+1)%p.length];lo=Math.min(lo,v.y);hi=Math.max(hi,v.y);
+   a+=v.x*q.z-q.x*v.z;sum+=v.y
+  }
+  a=Math.abs(a)*.5;
+  if(hi-lo<.15){
+   const y=sum/p.length;
+   if(r.label==='Boden'||r.label==='Decke')offer(y,r.label==='Decke',5,a);
+   else if(!r.label&&a>2.2&&(y<.24||y>1.7))offer(y,y>1.7,2,a)
+  }
+  if((r.label==='Wand'||!r.label)&&hi-lo>1.65&&a<.2){
+   offer(lo,false,3,hi-lo);offer(hi,true,3,hi-lo)
+  }
+ }
+ if(lowRank<3||highRank<3){
+  const bins=new Map();
+  for(const r of scanCache.values())if(r.mesh){
+   if(!r.levelPatches){
+    const areas=new Map();
+    for(let i=0;i<r.idx.length;i+=3){
+     const a=r.p[r.idx[i]],b=r.p[r.idx[i+1]],c=r.p[r.idx[i+2]];
+     if(!a||!b||!c||Math.max(a.y,b.y,c.y)-Math.min(a.y,b.y,c.y)>.055)continue;
+     const area=Math.abs((b.x-a.x)*(c.z-a.z)-(c.x-a.x)*(b.z-a.z))*.5;
+     const y=(a.y+b.y+c.y)/3,k=Math.round(y*16),q=areas.get(k)||[0,0];
+     q[0]+=area;q[1]+=y*area;areas.set(k,q)
+    }
+    r.levelPatches=areas
+   }
+   for(const [k,q] of r.levelPatches){const z=bins.get(k)||[0,0];z[0]+=q[0];z[1]+=q[1];bins.set(k,z)}
+  }
+  for(const [area,sum] of bins.values())if(area>1.2){
+   const y=sum/area;if(y<.24||y>1.7)offer(y,y>1.7,1,area)
+  }
+ }
+ // A missing plane during hand/controller switching must not make the entire scene jump.
+ if(lowRank&&lowRank>=Ht.baseRank){Ht.base=floor;Ht.baseKnown=true;Ht.baseRank=lowRank}
+ if(highRank&&highRank>=Ht.topRank&&top>Ht.base+1.35){Ht.top=top;Ht.topRank=highRank}
+}
+function registeredPoints(r){
+ const shift=levelFloor()-Ht.base;
+ const target=Ht.height===null?null:levelFloor()+Ht.height;
+ if(!shift&&target===null&&Ht.floor===null)return r.p;
+ const roof=Ht.top,ceiling=r.label==='Decke',floor=r.label==='Boden';
+ const structural=r.mesh||r.label==='Wand'||!r.label||ceiling;
+ return r.p.map(p=>{
+  const q=p.clone();q.y+=shift;
+  if(floor&&Ht.floor!==null)q.y=Ht.floor;
+  if(target!==null&&ceiling)q.y=target;
+  else if(target!==null&&roof!==null&&structural){
+   // Correct the upper wall band only. A bed keeps its true height above the measured floor.
+   const band=Math.min(roof-Ht.base,Ht.height)*.32;
+   const start=Math.min(roof-Ht.base,Ht.height)-band;
+   const y=p.y-Ht.base;
+   if(y>start)q.y=levelFloor()+start+(y-start)*(Ht.height-start)/(roof-Ht.base-start);
+   if(Math.abs(p.y-roof)<.035)q.y=target
+  }
+  if(r.mesh&&Ht.floor!==null&&Math.abs(p.y-Ht.base)<.025)q.y=Ht.floor;
+  return q
+ })
+}
+// Extend the real vertical wall in height for aiming. A low scan cannot truncate the measurement ray.
+const rayFrom=vec(),rayDir=vec(),rayEnd=vec(),hQuat=new THREE.Quaternion();
+function wallDistance(o,d){
+ let best=Infinity;
+ function intersect(a,b){
+  const x=b.x-a.x,z=b.z-a.z,det=d.x*z-d.z*x;
+  if(Math.abs(det)<.00001)return;
+  const dx=a.x-o.x,dz=a.z-o.z,t=(dx*z-dz*x)/det,u=(dx*d.z-dz*d.x)/det;
+  if(t>.18&&t<best&&t<8&&u>=-.015&&u<=1.015)best=t
+ }
+ for(const s of surfaces){
+  if(!s.on||s.mesh||s.box||Math.abs(s.n.y)>.12)continue;
+  if(s.label!=='Wand'&&s.kind!==1)continue;
+  if(Math.max(s.height,s.width)<1.25)continue;
+  for(let j=0;j<s.p.length;j++){
+   const a=s.p[j],b=s.p[(j+1)%s.p.length];
+   if(Math.hypot(a.x-b.x,a.z-b.z)<.25)continue;
+   intersect(tmpA.copy(a).addScaledVector(s.n,s.offset*.01),tmpB.copy(b).addScaledVector(s.n,s.offset*.01))
+  }
+ }
+ if(!Number.isFinite(best))for(const s of surfaces)if(s.on&&!s.mesh&&s.label==='Boden')
+  for(let j=0;j<s.p.length;j++)intersect(s.p[j],s.p[(j+1)%s.p.length]);
+ return best
+}
+function levelNotice(msg,progress=0,seconds=.16){
+ Ht.feedback=msg;Ht.progress=progress;Ht.alertUntil=tot+seconds;
+ if(tot>=Ht.drawAt||seconds>.25){
+  Ht.drawAt=tot+.075;panelDirty=true;
+  const c=hCtx;c.clearRect(0,0,640,112);c.fillStyle='#061d30f5';c.beginPath();c.roundRect(2,2,636,108,25);c.fill();
+  c.font='600 29px system-ui';c.fillStyle='#ffedc5';c.textAlign='center';c.fillText(msg,320,58,592);
+  c.fillStyle='#1f4455';c.fillRect(25,79,590,7);c.fillStyle='#7bf7df';c.fillRect(25,79,590*progress,7);hTex.needsUpdate=true
+ }
+}
+function beginHeight(){
+ if(!review)openReview();
+ manual=null;Ht.editing=true;panel.visible=true;panelDirty=true;panelBlock=tot+.3
+}
+function applyLevels(){
+ refreshGeometry();panelDirty=true
+}
+function finishHeight(){
+ Ht.editing=false;Ht.alertUntil=0;Ht.kind='';Ht.samples.length=0;Ht.hold=0;
+ reviewKey(20);placePanel();panelBlock=tot+.42;chime(1)
+}
+function changeHeight(i){
+ const d=({9:-.1,10:-.01,11:.01,12:.1,15:-.1,16:-.01,17:.01,18:.1})[i];
+ if(i===20){finishHeight();return}
+ if(i===19){Ht.editing=false;panelDirty=true;return}
+ if(i===13){Ht.floor=null;Ht.height=null;levelNotice('Wieder auf Scan-Höhe',0,1.3)}
+ else if(i===14){Ht.height=null}
+ else if(d&&i<13)Ht.floor=clamp(levelFloor()+d,-2.5,2.5);
+ else if(d)Ht.height=clamp((levelHeight()??2.5)+d,1.5,6);
+ else return;
+ applyLevels()
+}
+function clearSamples(){Ht.samples.length=0;Ht.hold=0;Ht.progress=0}
+function levelFrame(frame,dt){
+ heightFloorGrid.visible=heightTopGrid.visible=calibrationDot.visible=heightRay.visible=heightBadge.visible=false;
+ if(xrMode!=='immersive-ar'||!frame||bookOpen||roomLock)return;
+ const list=Array.from(frame.session?.inputSources||[]);
+ const left=list.find(s=>!s.hand&&s.handedness==='left'&&s.gamepad);
+ const right=list.find(s=>!s.hand&&s.handedness==='right'&&s.gamepad);
+ const x=!!left?.gamepad.buttons[4]?.pressed,y=!!left?.gamepad.buttons[5]?.pressed,a=!!right?.gamepad.buttons[4]?.pressed;
+ const kind=x&&!y?'floor':y&&!x?'top':'';
+ if(Ht.source!==left){Ht.source=left;clearSamples();Ht.kind=''}
+ if(!x&&!y){Ht.latched=false;Ht.kind='';clearSamples()}
+ if(Ht.editing&&a&&!Ht.lastA&&!x&&!y){finishHeight();Ht.lastA=a;return}
+ Ht.lastA=a;
+ if(kind&&!Ht.latched&&!manual){
+  if(Ht.kind!==kind){clearSamples();Ht.kind=kind}
+  const floor=kind==='floor',space=floor?left.gripSpace:left.targetRaySpace;
+  let pose=null,problem='',value=null;
+  try{if(space&&(!frame.session.visibilityState||frame.session.visibilityState==='visible'))pose=frame.getPose(space,renderer.xr.getReferenceSpace())}catch{}
+  if(!pose||pose.emulatedPosition)problem='Controller sichtbar halten';
+  else{
+   const transform=pose.transform;
+   rayFrom.copy(transform.position);rayEnd.copy(rayFrom);
+   if(floor){
+    value=rayFrom.y-gripLift;rayEnd.y=value;
+    if(!Number.isFinite(value)||Math.abs(value)>2.5||value>camera.position.y-.15)problem='Controller flach auf den Boden legen';
+   }else{
+    rayDir.set(0,0,-1).applyQuaternion(hQuat.copy(transform.orientation)).normalize();
+    const distance=wallDistance(rayFrom,rayDir);
+    rayEnd.addScaledVector(rayDir,Math.min(distance,5));
+    if(!Number.isFinite(distance))problem='Keine Wand · Höhe mit ± einstellen';
+    else{
+     rayEnd.copy(rayFrom).addScaledVector(rayDir,distance);value=rayEnd.y-levelFloor();
+     if(rayDir.y<.03||!Number.isFinite(value)||value<1.5||value>6||rayEnd.y<camera.position.y+.04)problem='Auf die obere Wandkante zielen';
+    }
+    const pos=rayGeometry.attributes.position;pos.setXYZ(0,rayFrom.x,rayFrom.y,rayFrom.z);pos.setXYZ(1,rayEnd.x,rayEnd.y,rayEnd.z);pos.needsUpdate=true;heightRay.visible=true
+   }
+   calibrationDot.position.copy(rayEnd);calibrationDot.visible=true;calibrationDot.material.color.setHex(problem?0xff785e:0x83ffde)
+  }
+  if(problem){clearSamples();levelNotice(problem)}
+  else{
+   const samples=Ht.samples;
+   if(samples.length&&Math.abs(value-samples[0])>(floor?.024:.085))clearSamples();
+   samples.push(value);Ht.hold+=Math.min(.04,dt);
+   const ratio=Math.min(1,Ht.hold);
+   levelNotice((floor?'Boden · X halten':'Decke · '+cmText(value))+'   '+Math.round(ratio*100)+' %',ratio);
+   if(Ht.hold>=1&&samples.length>=25){
+    samples.sort((a,b)=>a-b);const median=samples[Math.floor(samples.length/2)];
+    if(floor)Ht.floor=median;else Ht.height=median;
+    Ht.latched=true;clearSamples();beginHeight();applyLevels();chime(floor?1:3);
+    try{left.gamepad.hapticActuators?.[0]?.pulse(.5,100)?.catch?.(()=>{})}catch{}
+    levelNotice(floor?'Boden gesetzt · jetzt X lösen':'Decke gesetzt · '+cmText(median),1,1.6)
+   }
+  }
+ }else if(!kind)clearSamples();
+ if(Ht.editing&&review){
+  const fy=levelFloor(),span=levelHeight();
+  heightFloorGrid.position.set(camera.position.x,fy+.002,camera.position.z);heightFloorGrid.visible=true;
+  if(span!==null){heightTopGrid.position.set(camera.position.x,fy+span-.002,camera.position.z);heightTopGrid.visible=true}
+ }
+ if(tot<Ht.alertUntil){
+  heightBadge.position.set(0,-.116,-.61).applyQuaternion(camera.quaternion).add(camera.position);
+  heightBadge.quaternion.copy(camera.quaternion);heightBadge.visible=true
+ }
+}
+function levelMenu(c){
+ panelBase(c);
+ function textAt(t,y,size,color='#effcff',x=270,width=488){c.font='600 '+size+'px system-ui';c.fillStyle=color;c.fillText(t,x,y,width)}
+ textAt('HÖHENABGLEICH',56,29,'#80f4d8');
+ textAt('Links flach am Boden · X 1 s halten',101,23);
+ textAt('Obere Wandkante anpeilen · Y 1 s halten',138,22);
+ textAt('Raum verschoben um '+cmText(levelFloor()-Ht.base),184,23,'#88f0da');
+ const h=levelHeight();
+ textAt('Deckenhöhe   '+(h===null?'unbekannt':cmText(h))+(Ht.height===null?'  ·  Scan':''),226,25,'#ffde98');
+ textAt('A rechts bestätigt · Korrekturen in cm',272,20,'#b1d1e1');
+ const opts=['Boden −10','Boden −1','Boden +1','Boden +10','Alles zurück','Decke auto','Decke −10','Decke −1','Decke +1','Decke +10','Zum Scan','Fertig'];
+ opts.forEach((v,j)=>{const i=j+9,x=24+i%3*164,y=24+Math.floor(i/3)*96;
+  c.fillStyle=i===hover?'#316480':i===20?'#14665d':i===13||i===14||i===19?'#2a4059':i<13?'#174b54':'#5b402a';
+  c.beginPath();c.roundRect(x+4,y+5,156,86,14);c.fill();textAt(v,y+55,22,'#fff',x+82,142)})
+}
 // Keep native coordinates in local-floor. A late plane or pose refinement must not freeze the first snapshot.
 const scanCache=new Map(),tmpScan=new THREE.Matrix4();
 let meshHasFloor=false,scanEpoch=0,fallbackFloor=false,boxMode=false,scanDirty=false,scanMessage='',scanStats='',reposition=0;
@@ -559,7 +796,7 @@ async function scanRoom(){
    tellRoom(!owner.initiateRoomCapture?'Raum in der Quest einrichten · neu laden':'Lese Quest-Daten … gleich erneut tippen');return
  }
  roomLock=true;tellRoom('Raumerfassung in der Quest …');
- try{await owner.initiateRoomCapture();if(owner===session){scanCache.clear();scanDirty=true;scanEpoch=tot;scanAt=0;tellRoom('Aktualisiere Raumdaten …')}}
+ try{await owner.initiateRoomCapture();if(owner===session){scanCache.clear();resetSurvey();scanDirty=true;scanEpoch=tot;scanAt=0;tellRoom('Aktualisiere Raumdaten …')}}
  catch{if(owner===session)tellRoom('Raum in den Quest-Einstellungen aktualisieren')}
  finally{if(owner===session)roomLock=false}
 }
@@ -579,16 +816,18 @@ function recordSurface(frame,ref,ob,mesh){
  scanCache.set(ob,{seen:tot,time,matrix:Array.from(m),p,idx,label,mesh,ob});scanDirty=true
 }
 function refreshGeometry(){
+ surveyLevels();
  const prior=surfaces.slice(),focus=surfaces[selected],own=prior.filter(s=>s.kind===1);
  surfaces.length=0;
  for(const r of scanCache.values()){
   if(r.mesh?sourceMode===1:sourceMode===2)continue;
-  const prev=prior.find(s=>s.ob===r.ob);
-  if(r.mesh){surfaces.push({mesh:true,kind:2,p:r.p,idx:r.idx,label:r.label||'Raumnetz',ob:r.ob,on:prev?.on??r.on??true});continue}
-  if(!makeSurface(r.p,r.label,0,prior))continue;
+  const prev=prior.find(s=>s.ob===r.ob),pointsNow=registeredPoints(r);
+  if(r.mesh){surfaces.push({mesh:true,kind:2,p:pointsNow,idx:r.idx,label:r.label||'Raumnetz',ob:r.ob,on:prev?.on??r.on??true});continue}
+  if(!makeSurface(pointsNow,r.label,0,prior))continue;
   const s=surfaces.at(-1);s.ob=r.ob;
-  if(!r.label&&Math.abs(s.n.y)>.92)s.label=s.mid.y<.15?'Boden':s.mid.y>2?'Decke':'Ablage';
+  if(!r.label&&Math.abs(s.n.y)>.92)s.label=Math.abs(s.mid.y-levelFloor())<.15?'Boden':s.mid.y-levelFloor()>2?'Decke':'Ablage';
   if(prev||r.on!==undefined){s.on=prev?.on??r.on;s.offset=prev?.offset??r.offset??0;if((prev?.n??r.n)?.dot(s.n)<0)s.n.negate()}
+  if((s.label==='Boden'&&Ht.floor!==null)||(s.label==='Decke'&&Ht.height!==null))s.offset=0;
  }
  surfaces.push(...own);const choose=surfaces.findIndex(s=>s===focus||s.ob&&s.ob===focus?.ob);if(choose>=0)selected=choose;
  scanDirty=false;rebuild()
@@ -604,15 +843,15 @@ function roomFrame(frame){
  if(scanDirty)refreshGeometry();else roomSummary()
 }
 function roomSummary(){
- const on=surfaces.filter(s=>s.on),floor=surfaces.some(s=>!s.mesh&&(s.label==='Boden'||Math.abs(s.n.y)>.94&&Math.abs(s.mid.y)<.13)),
+ const on=surfaces.filter(s=>s.on),floor=surfaces.some(s=>!s.mesh&&(s.label==='Boden'||Math.abs(s.n.y)>.94&&Math.abs(s.mid.y-levelFloor())<.13)),
  walls=on.filter(s=>!s.mesh&&Math.abs(s.n.y)<.2).length,nets=on.filter(s=>s.mesh).length;
  fallbackFloor=xrMode==='immersive-ar'&&!floor&&!meshHasFloor;
  scanStats=on.filter(s=>!s.mesh).length+' Flächen · '+nets+' Netze';
- const baseY=on.find(s=>!s.mesh&&s.label==='Boden')?.mid.y??0,top=on.find(s=>!s.mesh&&s.label==='Decke');
- const heightText=top?' · Höhe '+(top.mid.y-baseY).toFixed(2).replace('.',',')+' m':'';
- scanMessage=fallbackFloor?'Ersatzboden auf Quest-Höhe':on.some(s=>s.label==='Boden')?'Boden · '+walls+' senkr. Flächen':nets?'Höhe aus 3D-Netz':'Boden prüfen';
+ const span=levelHeight();
+ const heightText=span!==null?' · '+cmText(span):'';
+ scanMessage=Ht.floor!==null?'Boden kalibriert':fallbackFloor?'Ersatzboden auf Quest-Höhe':on.some(s=>s.label==='Boden')?'Boden · '+walls+' senkr. Flächen':nets?'Höhe aus 3D-Netz':'Boden prüfen';
  scanMessage+=heightText;if(!on.length&&tot-scanEpoch<2.8)scanMessage='Lese Quest-Raumdaten …';
- sayRoom(!roomEnabled?'Aus':on.length?scanStats:tot-scanEpoch<2.8?'Suche …':'Nur Ersatzboden');
+ sayRoom(!roomEnabled?'Aus':on.length?scanStats:Ht.floor!==null?'Boden gesetzt':tot-scanEpoch<2.8?'Suche …':'Nur Ersatzboden');
 }
 function insideFace(p,n,X,Y,Z){
  const ax=Math.abs(n.x),ay=Math.abs(n.y),az=Math.abs(n.z);
@@ -691,7 +930,7 @@ function practiceRoom(){
 
 
 function pointFrame(){
- if(!review||!manual)return;
+ if(!review||Ht.editing||!manual)return;
  const h=hands.find(h=>h.active&&!h.menuTouch&&(h.src==='ctrl'?h.pinch:h.pts[0].distanceTo(h.pts[1])<.025));
  if(!h){if(hands.some(h=>h.active&&!h.menuTouch&&h.pts[0].distanceTo(h.pts[1])>.04||h.src==='ctrl'&&h.active&&!h.pinch))waitPinch=false;return}
  if(waitPinch)return;waitPinch=true;
@@ -704,6 +943,8 @@ function pointFrame(){
  rebuild()
 }
 function reviewKey(i){
+ if(Ht.editing){changeHeight(i);return}
+ if(i>=6&&i<=8){beginHeight();return}
  const s=surfaces[selected];
  if(i===18){scanRoom();return}
  if(i===19){noteRoom='';manual=null;sourceMode=(sourceMode+1)%3;scanAt=0;selected=0;refreshGeometry();return}
@@ -711,6 +952,7 @@ function reviewKey(i){
  if(i===15||i===10){noteRoom='';manual=manual?null:[];boxMode=i===10;waitPinch=true}
  if(i===16&&s&&!s.mesh){if(s.box)s.box=Math.round(s.box*100)>=100?.10:s.box+.05;else s.offset=0}
  if(i===17&&s?.kind===1)surfaces.splice(selected,1);
+ if((i===12||i===14)&&s&&!s.mesh&&((s.label==='Boden'&&Ht.floor!==null)||(s.label==='Decke'&&Ht.height!==null))){beginHeight();return}
  if(i===12&&s&&!s.mesh)s.offset=Math.max(-100,s.offset-1);
  if(i===14&&s&&!s.mesh)s.offset=Math.min(100,s.offset+1);
  if(i===13&&s)s.on=!s.on;
@@ -719,14 +961,16 @@ function reviewKey(i){
  rebuild()
 }
 function reviewUI(c){
+ if(Ht.editing){levelMenu(c);return}
  const s=surfaces[selected];panelBase(c);
  function line(txt,y,size,col='#e9f4ff',x=270,width=490){c.font='600 '+size+'px system-ui';c.fillStyle=col;c.fillText(txt,x,y,width)}
  line('RAUMSCAN   /   '+sources[sourceMode].toUpperCase(),54,23,'#88efde');
  line(manual?'Punkt '+(manual.length+1)+' von 3':s?s.label+'   '+(selected+1)+' / '+surfaces.length:'Keine Flächen',104,34);
  line(manual?['Erste Ecke der Vorderseite','Ende der ersten Kante','Punkt auf der gegenüberliegenden Kante'][manual.length]:s&&!s.mesh?Math.round(s.width*100)+' × '+Math.round(s.height*100)+' cm   ·   '+(s.offset>0?'+':'')+s.offset+' cm':scanStats,149,25);
  line(manual?'Pro Ecke einmal pinchen, danach lösen':scanMessage,193,23,'#b3d7ee');
- line(noteRoom&&tot<untilNote?noteRoom:manual?boxMode?'Tiefe danach einstellbar':'Fläche wird gelb markiert':s?'Gelb gewählt · Türkis aktiv · Rot aus':'Raum einrichten oder Fläche ergänzen',235,21,'#ffd58c');
- line(manual?'Position der Fingerspitzen zählt':scanStats+'   /   '+(s?.mesh?Math.floor(s.idx.length/3)+' Dreiecke':'laufende Erfassung'),275,19,'#9cc1ce');
+ c.fillStyle=hover>=6&&hover<=8?'#296e76':'#174d54';c.beginPath();c.roundRect(28,220,484,80,14);c.fill();
+ line('Höhe kalibrieren',251,24,'#95ffdf');
+ line(noteRoom&&tot<untilNote?noteRoom:manual?'Kalibrierung beendet das Setzen von Punkten':'X am Boden halten · Y zur Deckenkante',282,20,'#ffdea2');
  const opts=['‹ Zurück',manual?'Abbrechen':'+ Schrank','Weiter ›','Näher −1 cm',s?.on?'Aktiv':'Aus','Weiter +1 cm',manual?'Abbrechen':'+ Fläche',s?.box?'Tiefe '+Math.round(s.box*100):'0 cm','Löschen','Neu scannen','Modus ›','Fertig'];
  opts.forEach((v,j)=>{const i=j+9,x=24+i%3*164,y=24+Math.floor(i/3)*96,off=(!s&&i<=14&&i!==10)||([12,14,16].includes(i)&&(!s||s.mesh))||(i===17&&s?.kind!==1);
  c.fillStyle=i===hover?'#316480':i===20?'#14665d':'#173551';c.beginPath();c.roundRect(x+4,y+5,156,86,14);c.fill();line(v,y+56,23,off?'#788099':'#fff',x+82,142)})
@@ -766,7 +1010,7 @@ function triangle(a,b,c,poly){
  for(const [p,q] of [[a,b],[b,c],[c,a]]){
   const v=vec().subVectors(q,p).cross(n);edges.push([v.x,v.y,v.z,v.dot(p)])
  }
- const face={n,d:n.dot(a),edges,poly};if(!poly&&Math.abs(n.y)>.94&&Math.abs(a.y)<.13&&Math.abs(b.y)<.13&&Math.abs(c.y)<.13)meshHasFloor=true;
+ const face={n,d:n.dot(a),edges,poly};if(!poly&&Math.abs(n.y)>.94&&Math.abs(a.y-levelFloor())<.13&&Math.abs(b.y-levelFloor())<.13&&Math.abs(c.y-levelFloor())<.13)meshHasFloor=true;
  room.push(face);
  const l=poly||[a,b,c];let x0=1e5,y0=1e5,z0=1e5,x1=-1e5,y1=-1e5,z1=-1e5;
  for(const p of l){x0=Math.min(x0,p.x);y0=Math.min(y0,p.y);z0=Math.min(z0,p.z);x1=Math.max(x1,p.x);y1=Math.max(y1,p.y);z1=Math.max(z1,p.z)}
@@ -802,7 +1046,17 @@ function collide(x,y,z,X,Y,Z){
  const dx=X-x,dy=Y-y,dz=Z-z;
  if(dx*dx+dy*dy+dz*dz<1e-13)return false;
  earliest=2;
- if(fallbackFloor&&dy<0&&y>=0&&Y<=0){earliest=-y/dy;hitPoint.set(x+dx*earliest,.0005,z+dz*earliest);hitNormal.set(0,1,0)}
+ 
+ if(xrMode==='immersive-ar'){
+  const ground=levelFloor();
+  if((fallbackFloor||Ht.floor!==null)&&dy<0&&y>=ground&&Y<=ground){
+   earliest=(ground-y)/dy;hitPoint.set(x+dx*earliest,ground+.0005,z+dz*earliest);hitNormal.set(0,1,0)
+  }
+  if(Ht.height!==null&&dy>0){
+   const roof=ground+Ht.height;
+   if(y<=roof&&Y>=roof){earliest=(roof-y)/dy;hitPoint.set(x+dx*earliest,roof-.0005,z+dz*earliest);hitNormal.set(0,-1,0)}
+  }
+ }
  if(!room.length)return earliest<=1;
  faceTest(big,x,y,z,dx,dy,dz);
  const ax=Math.floor(4*x),ay=Math.floor(4*y),az=Math.floor(4*z),bx=Math.floor(4*X),by=Math.floor(4*Y),bz=Math.floor(4*Z);
@@ -1217,7 +1471,7 @@ function updatePanel(dt){
   h.menuTouch=inside&&Math.abs(lp.z)<.11;  if(lp.z>.035||!inside)armed[i]=true;
   if(inside&&lp.z<.09&&lp.z>-.05){const u=(lp.x+PW/2)/PW,v=1-(lp.y+PH/2)/PH,cx=Math.floor((u*pcv.width-24)/((pcv.width-48)/PC)),cy=Math.floor((v*pcv.height-24)/((pcv.height-48)/PR));
    if(cx>=0&&cx<PC&&cy>=0&&cy<PR){if(bookOpen&&cy!==PR-1||element===1&&!review&&!bookOpen&&cy<2)continue;const idx=bookOpen?cx:cy*PC+cx;hv=idx;
-    if(armed[i]&&lp.z<.012&&tot>panelBlock&&(review||bookOpen||element===1||!(S.follow?idx===1:[9,10].includes(idx)))){armed[i]=false;if(review)reviewKey(idx);else if(bookOpen)bookKey(idx);else if(element===1)waterKey(idx);else BTN[idx].a();panelBlock=tot+.22;flash=idx;flashT=.25;panelDirty=true;tone(idx)}}}}
+    if(!Ht.kind&&armed[i]&&lp.z<.012&&tot>panelBlock&&(review||bookOpen||element===1||!(S.follow?idx===1:[9,10].includes(idx)))){armed[i]=false;if(review)reviewKey(idx);else if(bookOpen)bookKey(idx);else if(element===1)waterKey(idx);else BTN[idx].a();panelBlock=tot+.22;flash=idx;flashT=.25;panelDirty=true;tone(idx)}}}}
  if(hv!==hover){hover=hv;panelDirty=true}
  if(panelDirty){drawPanel();panelDirty=false}
 }
@@ -1296,7 +1550,7 @@ function setKeep(b){S.keep=b;syncUI()}
 function setSize(v){S.size=Math.max(.004,Math.min(.03,v));syncUI()}
 function setCount(n){n=Math.max(2000,Math.min(MAXN,Math.round(n)));if(n>S.count)for(let i=S.count;i<n;i++){spawn(i);moving[i]=0}S.count=n;syncUI()}
 function recenter(){if(!S.follow)clearTouch();const p=new THREE.Vector3(),d=new THREE.Vector3();camera.getWorldPosition(p);camera.getWorldDirection(d);d.y=0;if(d.lengthSq()<1e-4)d.set(0,0,-1);d.normalize();
- const nc=p.clone().addScaledVector(d,.55);nc.y=Math.max(.9,p.y-.12);if(xrMode==="immersive-ar"&&collide(p.x,p.y,p.z,nc.x,nc.y,nc.z))nc.copy(hitPoint).addScaledVector(hitNormal,.18);const off=nc.clone().sub(center);center.copy(nc);
+ const nc=p.clone().addScaledVector(d,.55);nc.y=Math.max(levelFloor()+.43,p.y-.12);if(Ht.height!==null)nc.y=Math.min(nc.y,levelFloor()+Ht.height-.22);if(xrMode==="immersive-ar"&&collide(p.x,p.y,p.z,nc.x,nc.y,nc.z))nc.copy(hitPoint).addScaledVector(hitNormal,.18);const off=nc.clone().sub(center);center.copy(nc);
  for(let i=0;i<MAXN;i++){P[i*3]+=off.x;P[i*3+1]+=off.y;P[i*3+2]+=off.z}}
 function placePanel(){const p=new THREE.Vector3(),d=new THREE.Vector3();camera.getWorldPosition(p);camera.getWorldDirection(d);d.y=0;if(d.lengthSq()<1e-4)d.set(0,0,-1);d.normalize();
  const r=new THREE.Vector3(-d.z,0,d.x);panel.position.copy(p).addScaledVector(d,.48).addScaledVector(r,-.36);panel.position.y=p.y-.21;panel.lookAt(p);panel.rotateX(-.4);panel.updateMatrixWorld(true);panel.visible=true;panelDirty=true}
@@ -1640,7 +1894,7 @@ function fluidStep(dt){
   v.addScaledVector(f,dt).multiplyScalar(1-dt*(free?.21:.12)).clampLength(0,15);
   wetMove(p,v,dt);
   if(v.lengthSq()<.019)resting++;
-  if(p.y< -1.5||p.distanceToSquared(center)>100||!Number.isFinite(p.x+p.y+p.z)){
+  if(p.y<levelFloor()-1.5||p.distanceToSquared(center)>100||!Number.isFinite(p.x+p.y+p.z)){
    p.copy(center).addScaledVector(vertical,R1[i]*.18);v.set(0,0,0)
   }
   W.center.add(p)
@@ -1779,7 +2033,7 @@ function waterUI(){
  const options=wetButtons();
  for(const i of [8,9,10,11,12,13])$('water'+i).textContent=options[i].join(' · ');
  if(active)$('hint').textContent='Halten und ziehen · Loslassen zum Werfen · W für Strudel · Leertaste für Flutstoß · R für Rückruf';
- if($('bAR').disabled===false){$('bAR').classList.add('hero');$('bDesk').classList.remove('hero')}
+ if($('bAR').disabled===false){$('msg').textContent='Höhenabgleich im Raumscan · X für Boden, Y für Decke';$('bAR').classList.add('hero');$('bDesk').classList.remove('hero')}
 }
 const gridWall=new THREE.GridHelper(6,24,0x346380,0x173b58);gridWall.rotation.x=Math.PI/2;gridWall.position.set(0,1.5,-2.36);scene.add(gridWall);
 const floorMark=new THREE.Mesh(new THREE.CircleGeometry(1,48),new THREE.MeshBasicMaterial({transparent:true,opacity:.22,color:0x55ccdd,depthWrite:false}));floorMark.rotation.x=-Math.PI*.5;scene.add(floorMark);
@@ -1814,7 +2068,7 @@ renderer.setAnimationLoop((stamp,frame)=>{
   if(reposition&&frame&&!--reposition){recenter();placePanel();if(xrMode==='immersive-vr')practiceRoom();if(element===1)resetWater();if(xrMode==='immersive-ar')openReview()}
   try{roomFrame(frame)}catch{sayRoom('Raum prüfen')}
   dot.visible=false;for(let i=0;i<2;i++){updateSource(i,frame);readXR(i,dt)}
-  updatePanel(dt);track(dt);wristMenu(dt);if(review)pointFrame();drawHands()
+  levelFrame(frame,dt);updatePanel(dt);track(dt);wristMenu(dt);if(review)pointFrame();drawHands()
  }else{
   deskFrame(dt);for(const h of hands){h.menuTouch=false;h.sweep=false;h.spell=0;h.ready=h.tracked=h.skin.visible=false}
   handMesh.forEach(m=>m.count=0)
