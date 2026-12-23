@@ -69,11 +69,24 @@ button.main{background:linear-gradient(90deg,#3a2d86,#6a2d86);border-color:#8f6a
 #hint{width:max-content;background:#051d2ff5;color:#dbf8fc}
 @media(max-width:740px){#intro{align-items:flex-end}#intro:before{background:linear-gradient(0deg,#02131ffa 0%,#021829e8 51%,transparent 84%)}#intro .card{margin:auto auto 3vh;gap:9px}#intro h1{font-size:clamp(45px,11vw,63px)}#intro .rune{font-size:10px}#intro button{font-size:14px;padding:11px}#intro p{margin:0;font-size:14px}#status{left:auto;right:5px;transform:none;font-size:12px;padding:8px}#ui{width:166px;font-size:12px;padding:9px;max-height:52vh}#ui h2{font-size:20px}#ui .row{flex-wrap:wrap}}
 @media(max-height:570px){#intro .card{gap:6px;margin:auto 0 auto 6vw}#intro h1{font-size:43px}#intro p{display:none}#intro button{padding:8px}#intro button.hero{min-height:39px}}
-</style>
+
+ #intro .versions{display:grid;grid-template-columns:1fr 1fr;gap:8px}
+ .versions a{display:flex;align-items:center;gap:10px;padding:12px;border:1px solid #78c2d560;border-radius:14px;color:#dfedf2;background:#082636e8;text-decoration:none;font:600 15px system-ui}
+ .versions a[href]:hover,.versions a[href]:focus-visible{background:#19465b;outline:1px solid #f3cf85}
+ .versions a[aria-current]{background:linear-gradient(115deg,#144f59,#103849);border-color:#85ecd8;color:#adf8ed}
+ .versions svg{width:30px;fill:currentColor;flex:none}
+ .versions small{display:block;font:400 12px system-ui;color:#bed3dc;margin-top:3px}
+ .versions a[aria-current] small{color:#f1d29a}
+ @media(max-width:500px),(max-height:620px){.versions a{font-size:13px;gap:6px;padding:9px 5px}.versions small{font-size:11px}.versions svg{width:21px}}
+ @media(max-width:355px){.versions svg{display:none}}
+ </style>
 <div id="intro"><canvas aria-hidden="true" id="sky"></canvas><div class="card">
 <div class="rune">PERLENSTROM</div><h1>Funkelwolke</h1>
 <p>Forme Perlen mit den Händen. Lade die liegende Acht und stoße sie nach vorn.</p>
-<div class="menu"><label for="elementHome">Dein Element</label><select id="elementHome"><option value="1">Wasser</option><option value="0">Perlen</option><option value="2">Feuer</option></select>
+<nav class="versions" aria-label="Spielversion">
+ <a aria-current="page"><svg aria-hidden="true" viewBox="0 0 36 36"><circle cx="12" cy="21" r="9"/><circle cx="25" cy="11" r="6" opacity=".8"/><circle cx="27" cy="26" r="4" opacity=".55"/></svg><span>Große Perlen<small>Aktuell</small></span></a>
+ <a href="licht.html"><svg aria-hidden="true" viewBox="0 0 36 36"><path d="M14 4Q15 18 27 19Q15 20 14 34Q13 20 1 19Q13 18 14 4M28 0Q29 8 36 9Q29 10 28 18Q27 10 20 9Q27 8 28 0"/><circle cx="28" cy="28" r="2"/></svg><span>Lichtpartikel<small>Vorherige Version</small></span></a>
+ </nav><div class="menu"><label for="elementHome">Dein Element</label><select id="elementHome"><option value="1">Wasser</option><option value="0">Perlen</option><option value="2">Feuer</option></select>
 <label class="chk" hidden><input type="checkbox" id="startFollow"> Hand folgen</label></div>
 <button id="bAR" disabled>Mixed Reality starten</button>
 <div class="row"><button id="bDesk">Am Bildschirm spielen</button><button id="bVR" disabled>VR starten</button></div>
