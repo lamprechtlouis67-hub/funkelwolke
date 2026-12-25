@@ -79,12 +79,20 @@ button.main{background:linear-gradient(90deg,#3a2d86,#6a2d86);border-color:#8f6a
  @media(max-width:365px){#intro .versions{gap:4px}.versions a{font-size:10px}}
  @media(max-height:620px){.versions a{padding:5px 0 7px;font-size:12px}.versions svg{width:22px}}
 
- #snowColours{display:grid;grid-template-columns:1fr 1.16fr .88fr;gap:7px}
+ #snowColours{display:grid;grid-template-columns:1.16fr 1fr .88fr;gap:7px}
  #intro #snowColours button{font:500 14px system-ui;gap:8px;padding:8px 3px;border-radius:22px;border:1px solid #ace0ea44;background:#061b29bc;color:#c5dee6}
  #intro #snowColours button[aria-pressed=true]{color:#fff7d9;background:#214052cc;border-color:#f6d79d}
  #intro #snowColours button:hover{background:#1b465b}
  #intro #snowColours button:focus-visible{outline:2px solid #cbf8ff;outline-offset:2px}
  #snowColours i{width:15px;height:15px;border-radius:50%;background:radial-gradient(circle at 34% 26%,#fff 6%,#e0f3ff 39%,#8caed4 78%);box-shadow:0 0 0 1px #effaff55}
+ #intro #pigment6[aria-pressed=true]{background:linear-gradient(115deg,#614326,#432f24);color:#ffebbb;border-color:#ffc875}
+ #startBond{display:grid;grid-template-columns:auto repeat(3,minmax(0,1fr));align-items:center;gap:4px;padding:3px;border-radius:13px;border:1px solid #ace0ea30;background:#04192699}
+ #bondLabel{color:#c2dfe5;padding:0 10px 0 7px;font-size:14px}
+ #intro #startBond button{font:500 14px system-ui;color:#c5dee6;padding:8px 0;background:transparent;border:1px solid transparent;border-radius:10px}
+ #intro #startBond button:hover{background:#1b465b}
+ #intro #startBond button[aria-pressed=true]{background:#154c56;color:#bcfff2;border-color:#6cdccc;font-weight:650}
+ @media(max-width:415px){#bondLabel{font-size:12px;padding:0 3px}#intro #startBond button{font-size:12px}#startBond{gap:1px}}
+ @media(max-height:700px){#intro #startBond button{padding:5px 0}}
  #pigment6 i{background:radial-gradient(circle at 34% 26%,#ffed97,#ffb632 36%,#ed641a 76%)}
  #pigment0 i{background:conic-gradient(#ff817e,#ffd057,#59f894,#32bbf0,#b079ff,#ff817e)}
  @media(max-width:370px){#intro #snowColours button{font-size:12px;gap:5px}}
@@ -96,10 +104,16 @@ button.main{background:linear-gradient(90deg,#3a2d86,#6a2d86);border-color:#8f6a
 <p>Forme die Kugeln mit offenen Händen. Zieh mit zwei Fingern einen Bogen oder lass die Flocken mit einem schnellen Schlag fliegen.</p>
 <nav class="versions" aria-label="Spielversion"><a aria-current="page"><svg aria-hidden="true" viewBox="0 0 36 36"><g><circle cx="7" cy="11" r="4" fill="#ff858e"/><circle cx="13" cy="10" r="4" fill="#ffbe68"/><circle cx="19" cy="13" r="4" fill="#ffe398"/><circle cx="25" cy="9" r="4" fill="#9bedd4"/><circle cx="30" cy="13" r="4" fill="#61d6d7"/><circle cx="26" cy="19" r="4" fill="#77c3f6"/><circle cx="20" cy="25" r="4" fill="#a5a1ff"/><circle cx="16" cy="28" r="3" fill="#ec88df"/><circle cx="13" cy="22" r="4" fill="#f596c7"/><circle cx="8" cy="17" r="4" fill="#ff8b89"/><circle cx="16" cy="16" r="3.8" fill="#ffc586"/><circle cx="21" cy="19" r="4" fill="#8ad6ec"/></g></svg><span>Farbwolke</span></a>
  <a href="perlen.html"><svg aria-hidden="true" viewBox="0 0 36 36"><circle cx="12" cy="21" r="9"/><circle cx="25" cy="11" r="6" opacity=".8"/><circle cx="27" cy="26" r="4" opacity=".55"/></svg><span>Große Perlen</span></a>
- <a href="licht.html"><svg aria-hidden="true" viewBox="0 0 36 36"><path d="M14 4Q15 18 27 19Q15 20 14 34Q13 20 1 19Q13 18 14 4M28 0Q29 8 36 9Q29 10 28 18Q27 10 20 9Q27 8 28 0"/><circle cx="28" cy="28" r="2"/></svg><span>Lichtpartikel</span></a></nav><div class="menu"><label for="elementHome">Dein Element</label><select id="elementHome"><option value="1">Wasser</option><option value="0">Farbwolke</option><option value="2">Feuer</option></select>
+ <a href="licht.html"><svg aria-hidden="true" viewBox="0 0 36 36"><path d="M14 4Q15 18 27 19Q15 20 14 34Q13 20 1 19Q13 18 14 4M28 0Q29 8 36 9Q29 10 28 18Q27 10 20 9Q27 8 28 0"/><circle cx="28" cy="28" r="2"/></svg><span>Lichtpartikel</span></a></nav><div class="menu"><label for="elementHome">Dein Element</label><select id="elementHome" autocomplete="off"><option value="0" selected>Farbwolke</option><option value="1">Wasser</option><option value="2">Feuer</option></select>
 <label id="startMould">Form <select id="mould" aria-label="Startform"></select></label><label class="chk" hidden><input type="checkbox" id="startFollow"> Hand folgen</label></div>
 <div id="snowColours" role="group" aria-label="Farbe der Kugeln">
- <button id="pigment5" aria-pressed="true"><i></i>Schnee</button><button id="pigment6" aria-pressed="false"><i></i>Bernstein</button><button id="pigment0" aria-pressed="false"><i></i>Bunt</button>
+ <button id="pigment6" aria-pressed="true"><i></i>Bernstein</button><button id="pigment5" aria-pressed="false"><i></i>Schnee</button><button id="pigment0" aria-pressed="false"><i></i>Bunt</button>
+</div>
+<div id="startBond" role="group" aria-labelledby="bondLabel">
+ <span id="bondLabel">Zusammenhalt</span>
+ <button id="bond0" type="button" aria-pressed="false">Locker</button>
+ <button id="bond1" type="button" aria-pressed="false">Sanft</button>
+ <button id="bond2" type="button" aria-pressed="true">Fest</button>
 </div>
 <button id="bAR" disabled>Mixed Reality starten</button>
 <div class="row"><button id="bDesk">Am Bildschirm spielen</button><button id="bVR" disabled>VR starten</button></div>
@@ -124,7 +138,7 @@ button.main{background:linear-gradient(90deg,#3a2d86,#6a2d86);border-color:#8f6a
  <div id="sliders" style="display:contents"></div>
  <label>Form <select id="shape"></select></label>
  <label>Farbe <select id="color"></select></label>
- <label id="cohesionControl">Zusammenhalt <select id="cohesion"><option value="0.5">Locker</option><option value="1" selected>Sanft</option><option value="1.55">Fest</option></select></label>
+ <label id="cohesionControl">Zusammenhalt <select id="cohesion"><option value="0.5">Locker</option><option value="1">Sanft</option><option value="1.55" selected>Fest</option></select></label>
  <label class="chk"><input type="checkbox" id="keep"> Formen merken</label>
  <div class="row"><button id="bReset" type="button">Neu</button><button id="bMenu" type="button">Menü</button></div>
 </aside>
@@ -143,7 +157,10 @@ const $=id=>document.getElementById(id);
 const MAXN=14000;
 const SHAPES=["Kugel","Ring","Spirale","Herz","Welle"];
 const COLORS=["Regenbogen","Einfarbig","Zufall","Tempo","Abstand","Schnee","Bernstein"];
-const S={follow:false,glide:1,bounce:1,count:5000,size:.012,attract:1,repel:1,gravity:0,sens:1,turb:.4,hue:.52,color:5,shape:0,keep:false,cohesion:1};
+// One startup profile for the home screen, desktop and XR. Gravity here is
+// added to the short settling motion of detached flakes, not the held shape.
+const inkBonds=[.5,1,1.55],inkBondNames=["Locker","Sanft","Fest"];
+const S={follow:false,glide:1,bounce:1,count:5000,size:.012,attract:1,repel:1,gravity:0,sens:1,turb:.4,hue:.52,color:6,shape:0,keep:false,cohesion:inkBonds[2]};
 let springBoost=0;
 
 /* ---------- Szene ---------- */
@@ -1661,6 +1678,9 @@ async function startSession(mode){const msg=$("msg");msg.textContent="";startAud
   renderer.xr.setReferenceSpaceType("local-floor");await renderer.xr.setSession(session);xrMode=mode;setEnv(mode);emptyRoom();renderer.xr.getReferenceSpace()?.addEventListener?.('reset',()=>{emptyRoom();reposition=2;sayRoom('Neu laden')});sayRoom(mode==="immersive-ar"?"Suche …":"Nur MR");
   session.addEventListener("end",()=>{emptyRoom();xrMode=null;session=null;panel.visible=false;hands.forEach(h=>{h.active=false;h.grabbing=false});for(let i=0;i<MAXN;i++)G[i]=-1;setEnv("none");vrEnv.visible=true;showIntro();resize()});
   $("intro").hidden=true;$("ui").hidden=true;$("hint").hidden=true;
+  // A new MR session starts with the selected mould, even after a desktop
+  // test. A room rescan or a reference-space reset still preserves the art.
+  if(!element&&mode==='immersive-ar')resetAll();
   reposition=3;scanEpoch=tot;
  }catch(e){if(session)session.end().catch(()=>{});session=null;msg.textContent=(e&&e.name==="SecurityError")?"VR lässt sich in dieser Vorschau nicht starten. Öffne die Datei direkt im Browser der Brille.":"Sitzung konnte nicht starten: "+(e&&e.message||e)}}
 function endSession(){if(session)session.end()}
@@ -2170,7 +2190,7 @@ const inkTools=hands.map(h=>({
 }));
 
 const inkBridge={on:false,base:[vec(),vec()],span:vec()};
-let inkLastPress=-1,inkAwake=false,inkDirty=true,inkGap=.011,inkGripSize=1,inkYaw=0,inkPause=0;
+let inkLastPress=-1,inkAwake=false,inkDirty=true,inkGap=.011,inkGripSize=1.25,inkYaw=0,inkPause=0;
 function inkClear(){
  inkAwake=inkBridge.on=false;inkDirty=true;inkHold.fill(0);inkFree.fill(0);inkRecent.fill(0);inkDust.fill(0);inkLaunch.fill(0);inkRelease=inkLastGrab=inkRelaxTo=inkLastPress=-1;V.fill(0);moving.fill(0);
  for(const u of inkTools){u.valid=u.lost=u.barrier=u.torn=false;u.hot=u.steps=u.nextHit=0;u.skip=u.dwell=0;u.type=u.count=u.age=0;u.vel.set(0,0,0);u.toward.set(0,0,0)}
@@ -3049,7 +3069,8 @@ function inkHere(nc){
 function inkUI(){
  const active=element===0;
  $('startMould').hidden=!active;$('mould').value=S.shape;
- $('snowColours').hidden=$('cohesionControl').hidden=!active;
+ $('snowColours').hidden=$('startBond').hidden=$('cohesionControl').hidden=!active;
+ for(let i=0;i<inkBonds.length;i++)$('bond'+i).setAttribute('aria-pressed',String(S.cohesion===inkBonds[i]));
  for(const i of [5,6,0])$('pigment'+i).setAttribute('aria-pressed',String(S.color===i));
  $('cohesion').value=S.cohesion;
  if(!active)return;
@@ -3061,7 +3082,9 @@ function inkUI(){
 $('mould').innerHTML=SHAPES.map((s,i)=>'<option value="'+i+'">'+s+'</option>').join('');
 $('mould').onchange=e=>setShape(+e.target.value);
 for(const i of [5,6,0])$('pigment'+i).onclick=()=>setColor(i);
-$('cohesion').onchange=e=>{S.cohesion=+e.target.value;syncUI()};
+function setBond(level){S.cohesion=inkBonds[level];syncUI()}
+for(let i=0;i<inkBonds.length;i++)$('bond'+i).onclick=()=>setBond(i);
+$('cohesion').onchange=e=>setBond(e.target.selectedIndex);
 addEventListener('keydown',e=>{if(e.code==='KeyF')desk.scoop=true;if(e.key==='Alt')desk.fine=true});
 addEventListener('keyup',e=>{if(e.code==='KeyF')desk.scoop=false;if(e.key==='Alt')desk.fine=false});
 addEventListener('blur',()=>{desk.scoop=desk.fine=false});
@@ -3069,7 +3092,7 @@ const inkPanel=BTN.slice();
 inkPanel[0]={l:()=>'Menü',v:()=>'ausblenden',a:()=>{panel.visible=false;inkPause=tot+.28}};
 inkPanel[1]={l:()=>'Aufprall',v:()=>['weich','leicht','stark'][S.bounce],a:()=>{S.bounce=(S.bounce+1)%3}};
 inkPanel[9]={l:()=>'Griffradius',v:()=>Math.round(inkGripSize*100)+' %',a:()=>{inkGripSize=inkGripSize>=1.5?.5:inkGripSize+.25}};
-inkPanel[10]={l:()=>'Zusammenhalt',v:()=>S.cohesion<1?'Locker':S.cohesion>1?'Fest':'Sanft',a:()=>{S.cohesion=S.cohesion<1?1:S.cohesion>1?.5:1.55;syncUI()}};
+inkPanel[10]={l:()=>'Zusammenhalt',v:()=>inkBondNames[inkBonds.indexOf(S.cohesion)],a:()=>setBond((inkBonds.indexOf(S.cohesion)+1)%inkBonds.length)};
 inkPanel[15]={l:()=>'Hände',v:()=>'Buch',a:()=>openBook(true)};
 const inkFirst=chapters.length;
 chapters.push(
@@ -3127,6 +3150,10 @@ renderer.setAnimationLoop((stamp,frame)=>{
  musicTick();renderer.render(scene,camera)
 });
 resetAll();setElement(0);syncUI();detect().then(waterUI);drawSky(0);
+addEventListener('pageshow',()=>{
+ if($('intro').hidden)return;
+ $('elementHome').value=element;syncUI()
+});
 
 
 
