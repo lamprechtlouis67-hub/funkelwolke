@@ -81,7 +81,7 @@ button.main{background:linear-gradient(90deg,#3a2d86,#6a2d86);border-color:#8f6a
  </style>
 <div id="intro"><canvas aria-hidden="true" id="sky"></canvas><div class="card">
 <div class="rune">FARBWOLKE</div><h1>Funkelwolke</h1>
-<p>Drücke das Herz mit den Händen in Form. Ziehe mit zwei Fingern einen Faden oder mit beiden Fäusten ein Farbband.</p>
+<p>Drücke die Wolke in Form und zieh die Hände offen zurück. Zwei Finger ziehen einen Faden, zwei Fäuste ein Farbband.</p>
 <nav class="versions" aria-label="Spielversion"><a aria-current="page"><svg aria-hidden="true" viewBox="0 0 36 36"><g><circle cx="7" cy="11" r="4" fill="#ff858e"/><circle cx="13" cy="10" r="4" fill="#ffbe68"/><circle cx="19" cy="13" r="4" fill="#ffe398"/><circle cx="25" cy="9" r="4" fill="#9bedd4"/><circle cx="30" cy="13" r="4" fill="#61d6d7"/><circle cx="26" cy="19" r="4" fill="#77c3f6"/><circle cx="20" cy="25" r="4" fill="#a5a1ff"/><circle cx="16" cy="28" r="3" fill="#ec88df"/><circle cx="13" cy="22" r="4" fill="#f596c7"/><circle cx="8" cy="17" r="4" fill="#ff8b89"/><circle cx="16" cy="16" r="3.8" fill="#ffc586"/><circle cx="21" cy="19" r="4" fill="#8ad6ec"/></g></svg><span>Farbwolke</span></a>
  <a href="perlen.html"><svg aria-hidden="true" viewBox="0 0 36 36"><circle cx="12" cy="21" r="9"/><circle cx="25" cy="11" r="6" opacity=".8"/><circle cx="27" cy="26" r="4" opacity=".55"/></svg><span>Große Perlen</span></a>
  <a href="licht.html"><svg aria-hidden="true" viewBox="0 0 36 36"><path d="M14 4Q15 18 27 19Q15 20 14 34Q13 20 1 19Q13 18 14 4M28 0Q29 8 36 9Q29 10 28 18Q27 10 20 9Q27 8 28 0"/><circle cx="28" cy="28" r="2"/></svg><span>Lichtpartikel</span></a></nav><div class="menu"><label for="elementHome">Dein Element</label><select id="elementHome"><option value="1">Wasser</option><option value="0">Farbwolke</option><option value="2">Feuer</option></select>
@@ -226,7 +226,12 @@ function readXR(i,dt){const h=hands[i],c=ctrl[i],hand=xrHand[i],j=hand.joints||{
  if(h.active){
  if(h.hasPrev&&h.palm.distanceToSquared(h.prev)>.0256){h.hasPrev=h.ready=false;h.vel.set(0,0,0);h.stable=0}
  if(!h.hasPrev)h.vel.set(0,0,0);
- else h.palm.lerp(h.prev,Math.exp(-dt*(38+Math.min(85,h.palm.distanceTo(h.prev)*1400))));
+ else if(!element&&h.src==='ctrl'){
+  const d=h.palm.distanceTo(h.prev);
+  if(d<.0036)h.palm.copy(h.prev);
+  else h.palm.lerp(h.prev,Math.exp(-dt*(32+Math.min(134,d*7200))));
+  h.pp.copy(h.palm)
+ }else h.palm.lerp(h.prev,Math.exp(-dt*(38+Math.min(85,h.palm.distanceTo(h.prev)*1400))));
  h.stable=(h.stable||0)+dt;finishHand(h,dt)
  }else{h.stable=0;h.vel.set(0,0,0)}
 }
@@ -260,9 +265,9 @@ function skinRing(h,p,u,v,w,d){
 }
 function drawHands(){
  hands.forEach((h,i)=>{
-  const mark=handMesh[i];mark.count=0;
+  const mark=handMesh[i];if(!element&&!h.tracked&&h.src==='hand'&&ctrl[i].userData.hasHand&&tot-h.poseTime<.064)return;mark.count=0;
   if(h.active&&h.src==='ctrl'){if(mark.instanceColor){mark.setColorAt(0,inkWhite);mark.instanceColor.needsUpdate=true}dummy.position.copy(h.palm);dummy.scale.setScalar(.014);dummy.updateMatrix();mark.setMatrixAt(0,dummy.matrix);mark.count=1;mark.instanceMatrix.needsUpdate=true}
-  h.skin.visible=h.tracked;if(!h.tracked)return;
+  h.skin.visible=h.tracked||(!element&&h.src==='hand'&&ctrl[i].userData.hasHand&&tot-h.poseTime<.064);if(!h.tracked)return;
   h.slot=0;h.skin.material.uniforms.rainbow.value=element===0?1:0;
   if(element===0)inkCuff(h,mark);
   for(const [t,w,d] of [[-1.09,0,0],[-.91,.65,.76],[-.25,1,1],[.6,1,.92],[.94,.92,.7],[1.11,0,0]]){
@@ -279,6 +284,51 @@ function drawHands(){
   h.buf.needsUpdate=true;h.skin.material.uniforms.tint.value.setHex(h.spell?spells[h.spell].color:h.sweep?0x87ffcc:0x9cdcff)
  })
 }
+// Use a single filtered root translation for the contact surface, wrist and
+// fingertips. A resting hand has a quiet band; real strokes use a faster filter.
+for(const h of hands)Object.assign(h,{poseTime:-1,poseRoot:vec(),poseMean:vec(),poseJump:vec(),suspect:false,articulation:0,rootUntil:0});
+function inkPose(h,j,w,dt){
+ const raw=tmpA.copy(j[chains[1][0]].position).lerp(j[chains[4][0]].position,.5).lerp(w.position,.46);
+ const root=h.poseRoot,mean=h.poseMean;
+ if(!Number.isFinite(raw.x+raw.y+raw.z))return false;
+ let init=h.poseTime<0||tot-h.poseTime>.088;
+ // Reject a single impossible jump, and rebase on a sustained relocation.
+ if(!init&&raw.distanceToSquared(root)>(.027+4.8*dt)**2){
+  if(!h.suspect||raw.distanceToSquared(h.poseJump)>.0064){
+   h.suspect=true;h.poseJump.copy(raw);return false
+  }
+  init=true;h.ready=false
+ }
+ h.suspect=false;h.poseTime=tot;
+ if(init){root.copy(raw);mean.copy(raw);h.rootUntil=0;h.articulation=0}
+ const shape=h.fist?2:h.pinch?1:0;
+ const blink=!init&&shape&&shape!==h.articulation;
+ h.articulation=shape;
+ const err=root.distanceTo(raw),rapid=clamp((err-.004)/.011,0,1);
+ mean.lerp(raw,1-Math.exp(-dt*(27+rapid*132)));
+ const step=tmpB.subVectors(mean,root),len=step.length();
+ if(len<(tot<h.rootUntil?.00155:.0033))step.set(0,0,0);
+ else{
+  step.multiplyScalar((len-.00125*(1-rapid))/len);
+  if(len>.003)h.rootUntil=tot+.056
+ }
+ root.add(step);
+ // Move every joint with the root first. Filtering the remaining rotation
+ // and articulation independently avoids trailing fingers on a quick push.
+ for(let f=-1;f<5;f++)for(let k=0;k<(f<0?1:4);k++){
+  const p=f<0?h.wrist:h.bones[f][k],sample=f<0?w.position:j[chains[f][k]].position;
+  const target=tmpC.subVectors(sample,raw).add(root);
+  if(init){p.copy(target);continue}
+  p.add(step);
+  const d=p.distanceTo(target);
+  if(d<.0031||(blink&&f>=0&&k>0))continue;
+  const fast=clamp((d-.0033)/.012,0,1);
+  p.lerp(target,(1-Math.exp(-dt*(20+fast*115)))*(1-.0012*(1-fast)/d))
+ }
+ h.pp.copy(h.bones[0][3]).lerp(h.bones[1][3],.5);
+ return true
+}
+
 function track(dt){
  hands.forEach((h,i)=>{
   const joint=xrHand[i].joints||{},w=joint.wrist,side=ctrl[i].userData.side;
@@ -287,9 +337,17 @@ function track(dt){
    h.ready=false;h.spell=h.candidate=h.held=0;return
   }
   const b=h.bones,blend=h.ready?1-Math.exp(-dt*75):1;
-  for(let f=0;f<5;f++)for(let k=0;k<4;k++)b[f][k].lerp(joint[chains[f][k]].position,blend);
+  if(!element){
+   if(!inkPose(h,joint,w,dt)){h.ready=false;return}
+  }else{
+   h.poseTime=-1;
+   for(let f=0;f<5;f++)for(let k=0;k<4;k++)b[f][k].lerp(joint[chains[f][k]].position,blend);
+   h.wrist.lerp(w.position,blend)
+  }
   tmpE.copy(b[1][0]).lerp(b[4][0],.5);
-  h.wrist.lerp(w.position,blend);h.W.subVectors(tmpE,h.wrist);h.half=clamp(h.W.length()*.54,.035,.065);h.W.normalize();
+  
+
+h.W.subVectors(tmpE,h.wrist);h.half=clamp(h.W.length()*.54,.035,.065);h.W.normalize();
   h.U.subVectors(b[1][0],b[4][0]);h.width=clamp(h.U.length()*.5+.016,.035,.061);
   h.N.crossVectors(h.U,h.W).normalize();
   h.U.crossVectors(h.W,h.N).normalize();
@@ -850,14 +908,15 @@ function refreshGeometry(){
  scanDirty=false;rebuild()
 }
 function roomFrame(frame){
- if(!frame||!roomEnabled||xrMode!=='immersive-ar'||roomLock||tot<scanAt)return;
+ if(!frame||!roomEnabled||xrMode!=='immersive-ar'||roomLock||tot<scanAt||(!element&&frozen&&!review))return;
  scanAt=tot+(review?.32:.68);const ref=renderer.xr.getReferenceSpace();if(!ref)return;
  for(const mesh of [false,true])try{
   const objects=mesh?frame.detectedMeshes:frame.detectedPlanes;
   if(objects)for(const ob of objects)try{recordSurface(frame,ref,ob,mesh)}catch{}
  }catch{}
  for(const [ob,r] of scanCache)if(tot-r.seen>2.45){scanCache.delete(ob);scanDirty=true}
- if(scanDirty)refreshGeometry();else roomSummary()
+ if(scanDirty)refreshGeometry();else roomSummary();
+ if(!element&&!review&&scanCache.size&&tot-scanEpoch>3.5)frozen=true
 }
 function roomSummary(){
  const on=surfaces.filter(s=>s.on),floor=surfaces.some(s=>!s.mesh&&(s.label==='Boden'||Math.abs(s.n.y)>.94&&Math.abs(s.mid.y-levelFloor())<.13)),
@@ -965,7 +1024,7 @@ function reviewKey(i){
  const s=surfaces[selected];
  if(i===18){scanRoom();return}
  if(i===19){noteRoom='';manual=null;sourceMode=(sourceMode+1)%3;scanAt=0;selected=0;refreshGeometry();return}
- if(i===20){if(element===1||!element)recenter();if(!element){panel.visible=false;inkPause=tot+.37}noteRoom='';review=false;manual=null;points.visible=element!==1;clearTouch();if(element===1)resetWater();roomEnabled=true}
+ if(i===20){if(!element)frozen=scanCache.size>0;if(element===1||!element)recenter();if(!element){panel.visible=false;inkPause=tot+.37}noteRoom='';review=false;manual=null;points.visible=element!==1;clearTouch();if(element===1)resetWater();roomEnabled=true}
  if(i===15||i===10){noteRoom='';manual=manual?null:[];boxMode=i===10;waitPinch=true}
  if(i===16&&s&&!s.mesh){if(s.box)s.box=Math.round(s.box*100)>=100?.10:s.box+.05;else s.offset=0}
  if(i===17&&s?.kind===1)surfaces.splice(selected,1);
@@ -2041,7 +2100,7 @@ function waterDraw(dt){
  drops.visible=j>0;drops.count=j;drops.instanceMatrix.needsUpdate=true;
  if(W.armed&&tot>=nextWave)wave(W.target,forwardW)
 }
-const clock=new THREE.Clock();let tot=0;
+const clock=new THREE.Clock();let tot=0,inkStamp=-1;
 const wetPanel=document.createElement('div');wetPanel.id='wetPanel';wetPanel.style.cssText='display:flex;flex-direction:column;gap:8px';
 $('demo').after(wetPanel);
 for(const i of [8,9,10,11,12,13]){const b=document.createElement('button');b.onclick=()=>waterKey(i);b.id='water'+i;wetPanel.append(b)}
@@ -2073,27 +2132,32 @@ canvas.addEventListener('pointerdown',e=>{desk.mx=e.clientX/innerWidth*2-1;desk.
 function updateSource(i,frame){
  const src=frame?.session?.inputSources?.[i],c=ctrl[i].userData;
  if(src!==c.current){
-  c.current=src;c.seen=!!src;c.hasHand=!!src?.hand;c.side=src?.handedness;
+  hands[i].poseTime=-1;inkTools[i].lost=true;c.current=src;c.seen=!!src;c.hasHand=!!src?.hand;c.side=src?.handedness;
   c.squeeze=c.select=false;const h=hands[i];h.ready=h.hasPrev=false;h.stable=0;h.path=[];h.vel.set(0,0,0)
  }
 }
 // Farbwolke: all positions and contacts are in metres in the XR reference space.
 // No rest shape force. A settled particle retains both its position and its pigment.
 const inkHue=new Float32Array(MAXN),inkLight=new Float32Array(MAXN),inkDiam=new Float32Array(MAXN);
-const inkGrid=new Int32Array(65536),inkNext=new Int32Array(MAXN),inkId=new Int32Array(MAXN);
-const inkMove=new Float32Array(P.length),inkMix=new Float32Array(P.length),inkPress=new Float32Array(MAXN);
-const inkRecent=new Float32Array(MAXN);
+const inkGrid=new Int32Array(65536),inkNext=new Int32Array(MAXN);
+const inkMove=new Float32Array(P.length),inkPress=new Float32Array(MAXN),inkRecent=new Float32Array(MAXN);
+
 const inkAnchor=new Float32Array(P.length),inkFree=new Float32Array(MAXN);
 const inkHold=new Int8Array(MAXN),inkStrength=new Float32Array(MAXN),inkGrip=new Float32Array(P.length);
-const inkBlend=new Float32Array(MAXN),inkNeighbors=[];
-for(let z=-1;z<=1;z++)for(let y=-1;y<=1;y++)for(let x=-1;x<=1;x++)inkNeighbors.push(x+67*y+4523*z);
-const inkTools=hands.map(h=>({h,at:vec(),fresh:true,skip:0,prev:vec(),delta:vec(),vel:vec(),type:0,age:0,valid:false,
- src:'',reach:0,count:0,used:0,pieces:Array.from({length:60},()=>({p:vec(),q:vec(),r:0}))}));
+const inkBlend=new Float32Array(MAXN);
+const inkTools=hands.map(h=>({
+ h,at:vec(),fresh:true,skip:0,prev:vec(),delta:vec(),vel:vec(),type:0,age:0,valid:false,
+ src:'',reach:0,count:0,used:0,pieces:Array.from({length:60},()=>({p:vec(),q:vec(),r:0,activeUntil:0})),
+ raw:vec(),toward:vec(),face:vec(),oldFace:vec(),stroke:vec(),lastTouch:-1,out:false,barrier:false,
+ lost:false,pending:0,dwell:0,sign:1,guard:0,
+ pad:vec(),prevPad:vec(),travel:0,activeUntil:0
+}));
+
 const inkBridge={on:false,base:[vec(),vec()],span:vec()};
 let inkLastPress=-1,inkAwake=false,inkDirty=true,inkGap=.011,inkPulse=0,inkGripSize=1,inkYaw=0,inkPause=0;
 function inkClear(){
  inkAwake=inkBridge.on=false;inkDirty=true;inkHold.fill(0);inkFree.fill(0);inkRecent.fill(0);inkPulse=0;inkLastPress=-1;
- for(const u of inkTools){u.valid=false;u.skip=0;u.type=u.count=u.age=0;u.vel.set(0,0,0)}
+ for(const u of inkTools){u.valid=u.lost=u.barrier=false;u.skip=u.dwell=0;u.type=u.count=u.age=0;u.vel.set(0,0,0);u.toward.set(0,0,0)}
 }
 function inkCameraYaw(){
  if(!renderer.xr.isPresenting)return 0;
@@ -2167,64 +2231,157 @@ function inkMould(){
  moving.fill(0);V.fill(0);inkClear();inkPalette();
  geo.attributes.aSize.array.set(inkDiam);geo.attributes.aSize.needsUpdate=true;geo.setDrawRange(0,n);posAttr.needsUpdate=true
 }
+// Broad phase used only for the fingers and the desktop/controller brush.
+const inkCellsPerMetre=40;
 function inkIndex(){
- inkGrid.fill(-1);const inv=1/(inkGap*1.39);
+ inkGrid.fill(-1);
  for(let i=0,j=0;i<S.count;i++,j+=3){
-  const id=(Math.floor(P[j]*inv)+67*Math.floor(P[j+1]*inv)+4523*Math.floor(P[j+2]*inv))&65535;
-  inkId[i]=id;inkNext[i]=inkGrid[id];inkGrid[id]=i
+  const id=(Math.floor(P[j]*inkCellsPerMetre)+67*Math.floor(P[j+1]*inkCellsPerMetre)+4523*Math.floor(P[j+2]*inkCellsPerMetre))&65535;
+  inkNext[i]=inkGrid[id];inkGrid[id]=i
  }
 }
-// Each palm is a pad of overlapping balls. Subdivide each phalanx to avoid
-// gaps. Sweeping each centre from the last measured pose also captures rotation.
 function inkPart(u,a,b,t,r,x=0,y=0){
  const p=u.pieces[u.used++];p.q.copy(p.p);p.p.copy(a);
  if(b)p.p.lerp(b,t);
  if(x||y)p.p.addScaledVector(u.h.U,x).addScaledVector(u.h.W,y);
  p.r=r+inkGap*.47;
- if(!u.valid||u.used>u.count||p.p.distanceToSquared(p.q)>.020)p.q.copy(p.p);
- else if(p.p.distanceToSquared(p.q)<.00000090)p.p.copy(p.q)
+ const d=p.p.distanceToSquared(p.q);
+ if(!u.valid||u.used>u.count||d>.0144){p.q.copy(p.p);p.activeUntil=0;return}
+ const moving=tot<Math.max(u.activeUntil,p.activeUntil);
+ if(d<(u.h.tracked?(moving?.00000056:.00003025):u.h.src==='ctrl'?.00000784:.00000144))p.p.copy(p.q);
+ else if(d>.000009)p.activeUntil=tot+.062
+}
+// Estimate the inward direction locally. It stays fixed for one stroke, even
+// if the hands meet, turn over, or continue past the middle of the material.
+function inkInward(u){
+ const at=u.at;let x=0,y=0,z=0,m=0;
+ for(let j=0;j<S.count*3;j+=3){
+  const a=P[j]-at.x,b=P[j+1]-at.y,c=P[j+2]-at.z,d=a*a+b*b+c*c;
+  if(d>.0784)continue;
+  const w=1-d/.0784;x+=w*a;y+=w*b;z+=w*c;m+=w
+ }
+ if(m<2||x*x+y*y+z*z<.000064*m*m){
+  if(u.toward.lengthSq()>.5)return;
+  if(u.h.tracked)u.toward.copy(u.h.N);
+  else u.toward.copy(u.delta).normalize()
+ }else u.toward.set(x,y,z).normalize();
+ if(u.h.tracked)u.sign=u.toward.dot(u.h.N)<0?-1:1;
+ u.stroke.copy(at);u.lastTouch=tot
 }
 function inkHand(u,dt){
  const h=u.h;
  const usable=h.active&&!h.menuTouch&&tot>=inkPause&&(h.src!=='mouse'||(desk.down&&!desk.orbit))&&(h.src!=='hand'||h.tracked);
  u.fresh=false;
- if(usable)u.lastSeen=tot;
- else if(u.type&&u.src==='hand'&&!h.menuTouch&&tot-u.lastSeen<.085){
-  u.vel.multiplyScalar(Math.exp(-dt*38));return true
+ if(!usable){
+  u.barrier=false;u.lost=true;u.dwell=0;
+  if(u.valid&&u.src==='hand'&&!h.menuTouch&&tot>=inkPause&&tot-u.lastSeen<.085){
+   u.vel.multiplyScalar(Math.exp(-dt*44));u.delta.set(0,0,0);return !!u.type
+  }
+  u.valid=false;u.type=u.count=0;u.vel.set(0,0,0);return false
  }
- if(!usable){u.valid=false;u.type=u.count=0;u.vel.set(0,0,0);return false}
- // A fist takes a local scoop. The thumb and index finger take only a tuft.
- const type=h.pinch?1:h.fist&&(h.src!=='mouse'||desk.scoop)?2:0;
+ u.lastSeen=tot;
+ if(!u.valid)u.guard=0;
+ const rawStep=h.tracked&&u.valid&&!u.lost?tmpE.subVectors(h.rawLast,u.raw).dot(u.toward):0;
+ if(h.tracked)u.raw.copy(h.rawLast);
+ // A transient fingertip occlusion is neither a grab nor a throw.
+ const request=h.pinch?1:h.fist&&(h.src!=='mouse'||desk.scoop)?2:0;
+ let type=request;
+ if(h.tracked&&request!==u.type){
+  if(request!==u.pending){u.dwell=0;u.pending=request}
+  u.dwell+=Math.min(.025,dt);
+  if(u.dwell<(request===0?.033:request===2?.071:.052))type=u.type
+ }else u.dwell=0;
  const grip=type===1?h.pp:h.tracked?h.base:h.palm;
  u.prev.copy(u.at);u.at.copy(grip);
  if(type===2&&h.tracked)u.at.addScaledVector(h.W,.036);
- if(!u.valid||u.src!==h.src||u.type!==type||u.at.distanceToSquared(u.prev)>.029){
-  u.fresh=true;if(u.type&&!type)u.skip=tot+.119;u.prev.copy(u.at);u.vel.set(0,0,0);u.age=0;u.count=0;u.valid=false
+ const leap=u.at.distanceToSquared(u.prev)>(.034+dt*5.2)**2;
+ if(!u.valid||u.src!==h.src||u.type!==type||leap||u.lost){
+  u.fresh=!(u.lost&&u.valid&&type===u.type&&!leap);
+  if(u.type&&!type)u.skip=tot+.115;
+  u.prev.copy(u.at);u.vel.set(0,0,0);u.age=0;u.count=0;u.valid=false;u.barrier=false;
+  u.lost=false;u.out=false;u.activeUntil=0;u.toward.set(0,0,0);u.travel=0;u.lastTouch=-1
  }
  u.delta.subVectors(u.at,u.prev);u.vel.lerp(tmpA.copy(u.delta).multiplyScalar(1/dt),1-Math.exp(-dt*32));
  u.age+=dt;u.used=0;u.type=type;u.src=h.src;u.reach=(type===1?.042:.188)*inkGripSize;
- if(!type&&tot>=u.skip){
-  if(h.tracked){
-   for(let j=-1;j<=1;j++)for(let k=-1;k<=1;k++)inkPart(u,h.base,null,0,.020,j*h.width*.61,k*h.half*.64);
-   for(const f of h.bones)for(let k=0;k<3;k++){
-    const count=k===0?3:2;
-    for(let b=1;b<=count;b++)inkPart(u,f[k],f[k+1],b/count,.0121-.0014*k)
-   }
-  }else inkPart(u,h.palm,null,0,h.src==='mouse'&&desk.fine?.012:.052)
+ if(h.tracked&&!type&&request)u.guard=tot+.061;
+ if(type||tot<u.skip||tot<u.guard){u.barrier=false;u.count=0;u.valid=true;return !!type}
+ if(h.tracked){
+  for(let j=-1;j<=1;j++)for(let k=-1;k<=1;k++)inkPart(u,h.base,null,0,.017,j*h.width*.61,k*h.half*.64);
+  for(const f of h.bones)for(let k=0;k<3;k++){
+   const count=k===0?3:2;
+   for(let b=1;b<=count;b++)inkPart(u,f[k],f[k+1],b/count,.0119-.00135*k)
+  }
+ }else inkPart(u,h.palm,null,0,h.src==='mouse'&&desk.fine?.012:.052);
+ let live=false;
+ for(let i=0;i<u.used;i++){const p=u.pieces[i];if(p.p.distanceToSquared(p.q)>.00000020){live=true;break}}
+ u.count=u.used;u.valid=true;
+ if(h.src==='mouse')return live;
+ if(!live&&!u.barrier)return false;
+ if(live&&u.delta.lengthSq()>.000004)u.activeUntil=tot+.068;
+ if(u.toward.lengthSq()<.5||(!u.out&&!u.barrier&&tot-u.lastTouch>.20)||u.at.distanceToSquared(u.stroke)>.1024)inkInward(u);
+ const mid=u.pieces[h.tracked?4:0],stroke=tmpD.subVectors(mid.p,mid.q);
+ const inward=stroke.dot(u.toward),travel=stroke.length();
+ // Retreat is transparent, including the knuckles and the backs of the
+ // fingers. Re-arm only on a deliberate change of direction.
+ if((inward<-.00036&&inward<-.27*travel)||(rawStep<-.00288&&u.barrier&&inward<.001)){
+  if(!u.out&&tot-u.lastTouch<.14)inkRelease=tot;
+  u.out=true;u.travel=0;u.barrier=false;return false
  }
- let live=!!type;
- for(let i=0;i<u.used;i++){const p=u.pieces[i];if(p.p.distanceToSquared(p.q)>.00000020)live=true}
- u.count=u.used;u.valid=true;return live
+ if(u.out){
+  u.barrier=false;u.travel=Math.max(0,u.travel+u.delta.dot(u.toward));
+  if(u.travel<.0036)return false;
+  u.out=false;u.travel=0;inkInward(u)
+ }
+ if(h.tracked){
+  const was=u.barrier;
+  u.oldFace.copy(u.face);u.prevPad.copy(u.pad);u.pad.copy(h.base);
+  u.face.copy(h.N).multiplyScalar(u.sign);
+  if(was&&u.face.dot(u.oldFace)<0){u.face.negate();u.sign*=-1}
+  if(!was){u.oldFace.copy(u.face);u.prevPad.copy(u.pieces[4].q)}
+  const normalTravel=stroke.dot(u.face);
+  u.barrier=(was||normalTravel>.00035)&&u.face.dot(u.toward)>.19&&normalTravel>=-.0012;
+  if(u.barrier&&!live&&tot-u.lastTouch>.35)u.barrier=false;
+ }
+ return live
 }
-// Resolve the strongest contact once per grain, even between two fingers.
-// Only an approaching surface transfers momentum. Sliding off leaves a crease.
+// A continuous palm spans the nine pads. The signed distance at the start
+// of the sweep selects the side, so pressure cannot leak through the palm.
+function inkPad(u){
+ const a=u.prevPad,n=u.oldFace,b=u.pad,f=u.face,h=u.h,U=h.U,W=h.W,
+  w=1/(h.width+.008),l=1/(h.half+.009),r=inkGap*.50;
+ const sidex=(b.x-a.x),sidey=b.y-a.y,sidez=b.z-a.z;
+ const forward=sidex*f.x+sidey*f.y+sidez*f.z;
+ for(let i=0,j=0;i<S.count;i++,j+=3){
+  const X=P[j],Y=P[j+1],Z=P[j+2],x=X-b.x,y=Y-b.y,z=Z-b.z;
+  const dist=x*f.x+y*f.y+z*f.z;
+  if(dist>.018+r||dist<-.125)continue;
+  const s=(x*U.x+y*U.y+z*U.z)*w,t=(x*W.x+y*W.y+z*W.z)*l;
+  const edge=s*s*s*s+t*t*t*t;
+  if(edge>=1)continue;
+  const old=(X-a.x)*n.x+(Y-a.y)*n.y+(Z-a.z)*n.z;
+  if(old<-.0015)continue;
+  const depth=(.017+r)*Math.min(1,1.9*(1-edge));
+  const push=Math.min(depth-dist,Math.max(0,old-dist)*1.08);
+  if(push<=Math.max(.000025,inkPress[i]))continue;
+  const friction=.16*Math.min(1,push/.002);
+  inkPress[i]=push;inkMove[j]=f.x*push+(sidex-forward*f.x)*friction;
+  inkMove[j+1]=f.y*push+(sidey-forward*f.y)*friction;
+  inkMove[j+2]=f.z*push+(sidez-forward*f.z)*friction;
+  u.lastTouch=tot
+ }
+}
+// Exact swept-sphere contact including the end cap. The pressure of overlapping
+// segments is combined once, never once per intersecting finger.
 function inkSweep(u){
- const inv=1/(inkGap*1.39);
- for(let k=0;k<u.count;k++){
+ if(u.barrier)inkPad(u);
+ const inv=inkCellsPerMetre;
+ for(let k=u.barrier?9:0;k<u.count;k++){
   const p=u.pieces[k],a=p.q,b=p.p,dx=b.x-a.x,dy=b.y-a.y,dz=b.z-a.z;
   const vv=dx*dx+dy*dy+dz*dz;
   if(vv<.00000020)continue;
   const speed=Math.sqrt(vv),r=p.r,r2=r*r;
+  const inward=dx*u.toward.x+dy*u.toward.y+dz*u.toward.z;
+  if(u.src!=='mouse'&&inward<-.24*speed)continue;
   const x0=Math.floor((Math.min(a.x,b.x)-r)*inv),x1=Math.floor((Math.max(a.x,b.x)+r)*inv);
   const y0=Math.floor((Math.min(a.y,b.y)-r)*inv),y1=Math.floor((Math.max(a.y,b.y)+r)*inv);
   const z0=Math.floor((Math.min(a.z,b.z)-r)*inv),z1=Math.floor((Math.max(a.z,b.z)+r)*inv);
@@ -2233,25 +2390,27 @@ function inkSweep(u){
     const j=i*3,rx=P[j]-a.x,ry=P[j+1]-a.y,rz=P[j+2]-a.z;
     const dot=dx*rx+dy*ry+dz*rz;
     if(dot<=0)continue;
-    const t=Math.min(1,dot/vv),cx=rx-dx*t,cy=ry-dy*t,cz=rz-dz*t,d2=cx*cx+cy*cy+cz*cz;
+    const t=dot/vv,cx=rx-dx*t,cy=ry-dy*t,cz=rz-dz*t,d2=cx*cx+cy*cy+cz*cz;
     if(d2>=r2)continue;
     const along=dot/speed;
     const weight=Math.min(1,Math.sqrt(1-d2/r2)*1.6)*Math.min(1,along/(.36*r));
-    const push=Math.min(speed,speed+Math.sqrt(r2-d2)-along+Math.max(0,along-speed))*weight;
+    const push=Math.min(speed,speed+Math.sqrt(r2-d2)-along)*weight;
     if(push<=inkPress[i])continue;
-    const f=push/speed*(.92+.08*S.sens),side=.26*push/r;
-    inkPress[i]=push;inkMove[j]=dx*f+cx*side;inkMove[j+1]=dy*f+cy*side;inkMove[j+2]=dz*f+cz*side
+    const f=push/speed*(.92+.08*S.sens),side=.18*push/r;
+    inkPress[i]=push;inkMove[j]=dx*f+cx*side;inkMove[j+1]=dy*f+cy*side;inkMove[j+2]=dz*f+cz*side;
+    u.lastTouch=tot
    }
   }
  }
 }
+
 function inkArrangeGrips(){
  const a=inkTools[0],b=inkTools[1],bridge=inkBridge;
  // Attach the bridge only once, while both closed hands are in the same mass.
  // The interpolation weight is stored in material coordinates, not recomputed
  // from the changing distance. Separating the hands then stretches a sheet.
- if(bridge.on&&(!a.type||!b.type||a.fresh||b.fresh))bridge.on=false;
- if(!bridge.on&&a.type&&b.type&&a.at.distanceToSquared(b.at)<.092&&Math.min(a.age,b.age)<.25){
+ if(bridge.on&&(a.type!==2||b.type!==2||a.fresh||b.fresh))bridge.on=false;
+ if(!bridge.on&&a.type===2&&b.type===2&&a.at.distanceToSquared(b.at)<.092&&Math.min(a.age,b.age)<.25){
   bridge.base[0].copy(a.at);bridge.base[1].copy(b.at);bridge.span.subVectors(b.at,a.at);
   if(bridge.span.lengthSq()<.001)bridge.span.set(.04,0,0);
   bridge.on=true;inkHold.fill(0)
@@ -2326,62 +2485,136 @@ function inkDrive(dt){
     inkHue[i]+=dh*Math.min(1,(blast-.19)*dt*14)*weight;inkDirty=true
    }
   }else if(press){
-   const impulse=Math.min(.57,.12+press/dt*.145)*speedBoost;
+   const impulse=Math.min(.20,.045+press/dt*.053)*speedBoost;
    const dx=inkMove[j],dy=inkMove[j+1],dz=inkMove[j+2];
    x+=dx;y+=dy;z+=dz;
    vx=vx*.20+dx/dt*impulse;vy=vy*.20+dy/dt*impulse;vz=vz*.20+dz/dt*impulse;
-   moving[i]=1;inkRecent[i]=tot+.31;inkLastPress=tot;
+   moving[i]=1;inkRecent[i]=tot+.19;inkLastPress=tot;
    if(press>.00055){
     const target=tot*.265+.37+(y-center.y)*.45+.03*HU[i];
     let dh=target-inkHue[i];dh-=Math.round(dh);
     inkHue[i]+=dh*Math.min(.7,press*42);inkDirty=true
    }
   }else{
-   const drag=moving[i]===2?decay:pushDecay;
+   const drag=moving[i]===2?decay:inkRelease>inkLastPress?Math.exp(-dt*130):pushDecay;
    vx*=drag;vy=vy*drag-dt*S.gravity;vz*=drag;
    x+=vx*dt;y+=vy*dt;z+=vz*dt
   }
   P[j]=x;P[j+1]=y;P[j+2]=z;V[j]=vx;V[j+1]=vy;V[j+2]=vz
  }
 }
-// Short-range, equal and opposite pair corrections. The dead zone between
-// compression and attraction is deliberate: a carved groove must not heal.
-function inkPairs(dt){
- const g=inkGap,reach2=g*g*1.39*1.39,stiff=Math.min(.23,dt*12.7),pull=Math.min(.041,dt*2.35);
- inkMove.fill(0);inkMix.fill(0);
- for(let i=0,j=0;i<S.count;i++,j+=3){
-  if(moving[i]!==1||inkRecent[i]<tot)continue;
-  const x=P[j],y=P[j+1],z=P[j+2],id=inkId[i];
-  for(let m=0;m<27;m++){
-   for(let b=inkGrid[(id+inkNeighbors[m])&65535];b>=0;b=inkNext[b]){
-    if(moving[b]===2||b<=i&&moving[b]===1&&inkRecent[b]>=tot)continue;
-    const k=b*3,dx=x-P[k],dy=y-P[k+1],dz=z-P[k+2],d2=dx*dx+dy*dy+dz*dz;
-    if(d2>=reach2||d2<1e-14)continue;
-    const d=Math.sqrt(d2),min=g*.91,q=d/g;
-    let f=d<min?(min-d)*stiff:q>1.115?-(q-1.115)*(1.39-q)*g*pull*9:0;
-    f/=d;
-    const mix=Math.min(.040,dt*2.5)*Math.max(0,1.39-q);
-    const a=dx*f,c=dy*f,e=dz*f;
-    inkMove[j]+=a;inkMove[j+1]+=c;inkMove[j+2]+=e;
-    inkMove[k]-=a;inkMove[k+1]-=c;inkMove[k+2]-=e;
-    const u=(V[k]-V[j])*mix,v=(V[k+1]-V[j+1])*mix,w=(V[k+2]-V[j+2])*mix;
-    inkMix[j]+=u;inkMix[j+1]+=v;inkMix[j+2]+=w;
-    inkMix[k]-=u;inkMix[k+1]-=v;inkMix[k+2]-=w
+// Compact particle-to-grid transfer. Every grain visits eight grid nodes even
+// in a compressed core. Local centres provide pressure and weak surface tension.
+// The stamped table resolves collisions, so distant tufts stay independent.
+const inkSlots=new Int32Array(262144),inkKeys=new Float64Array(262144),inkStampGrid=new Uint32Array(262144);
+const inkNode=new Uint32Array(MAXN*8),inkWeight=new Float32Array(MAXN*8);
+const inkMass=new Float32Array(MAXN*8),inkWarm=new Float32Array(MAXN*8),inkForce=new Float32Array(MAXN*8);
+const inkMX=new Float32Array(MAXN*8),inkMY=new Float32Array(MAXN*8),inkMZ=new Float32Array(MAXN*8);
+const inkOffset=[0,1,65536,65537,4294967296,4294967297,4295032832,4295032833];
+let inkEpoch=0,inkRelease=-1;
+function inkField(dt){
+ const g=inkGap,inv=1/(1.44*g),n=S.count;
+ const epoch=++inkEpoch;let used=0;
+ for(let i=0,j=0;i<n;i++,j+=3){
+  if(moving[i]===2)continue;
+  const x=P[j],y=P[j+1],z=P[j+2],a=x*inv,b=y*inv,c=z*inv;
+  const X=Math.floor(a),Y=Math.floor(b),Z=Math.floor(c);
+  const u=a-X,v=b-Y,w=c-Z,key=X+Y*65536+Z*4294967296;
+  const awake=moving[i]===1&&inkRecent[i]>=tot;
+  const hash=X+Y*64+Z*4096;
+  for(let k=0;k<8;k++){
+   const weight=(k&1?u:1-u)*(k&2?v:1-v)*(k&4?w:1-w);
+   const id=key+inkOffset[k];
+   let slot=(hash+(k&1)+(k&2?64:0)+(k&4?4096:0))&262143;
+   while(inkStampGrid[slot]===epoch&&inkKeys[slot]!==id)slot=(slot+8191)&262143;
+   let q=inkSlots[slot];
+   if(inkStampGrid[slot]!==epoch){
+    q=used++;inkSlots[slot]=q;inkKeys[slot]=id;inkStampGrid[slot]=epoch;
+    inkMass[q]=inkWarm[q]=inkMX[q]=inkMY[q]=inkMZ[q]=0
    }
+   inkNode[i*8+k]=q;inkWeight[i*8+k]=weight;
+   inkMass[q]+=weight;if(awake)inkWarm[q]+=weight;
+   inkMX[q]+=weight*x;inkMY[q]+=weight*y;inkMZ[q]+=weight*z
   }
  }
+ const age=tot-inkLastPress;
+ const relax=inkRelease>inkLastPress?0:(1-Math.exp(-dt*46))*clamp(1.11-age*9.5,0,1);
+ const bond=(1-Math.exp(-dt*6.2))*clamp(1.22-age*5.9,0,1);
+ for(let q=0;q<used;q++){
+  const m=inkMass[q];
+  if(inkWarm[q]<.006||m<.018){inkForce[q]=0;continue}
+  const f=1/m;
+  inkMX[q]*=f;inkMY[q]*=f;inkMZ[q]*=f;
+  // Rest density of the initial close packing is ~4.2 per vertex.
+  inkForce[q]=m>4.45?relax*Math.min(1.37,(m-4.45)*.38):
+   m<3.6?-bond*Math.min(1,(3.6-m)*.55)*Math.min(1,inkWarm[q]*5):0
+ }
+ const dead=g*g*.31,lim=g*g*2.7;
+ for(let i=0,j=0;i<n;i++,j+=3){
+  if(moving[i]===2)continue;
+  const x=P[j],y=P[j+1],z=P[j+2];
+  let dx=0,dy=0,dz=0;
+  for(let k=i*8;k<i*8+8;k++){
+   const q=inkNode[k];let f=inkForce[q];if(!f)continue;
+   const a=x-inkMX[q],b=y-inkMY[q],c=z-inkMZ[q];
+   if(f<0){
+    // Leave resting neighbours and deliberate gaps alone. No central force.
+    const d2=a*a+b*b+c*c;if(d2<=dead||d2>=lim)continue;
+    f*=Math.min(1,(d2-dead)*2.5/(g*g),(lim-d2)/(g*g))
+   }
+   f*=inkWeight[k];dx+=a*f;dy+=b*f;dz+=c*f
+  }
+  inkMove[j]=dx;inkMove[j+1]=dy;inkMove[j+2]=dz
+ }
+}
+
+// Enforce a one-sided contact again AFTER pressure relaxation. The test
+// starts on the old side of the swept plane, so reacquisition inside a mass
+// never teleports grains from behind the hand.
+function inkConstraint(u,x,y,z,ax,ay,az){
+ const f=u.face,b=u.pad,dx=x-b.x,dy=y-b.y,dz=z-b.z;
+ const d=dx*f.x+dy*f.y+dz*f.z,r=.017+inkGap*.50;
+ if(d>=r||d<-.16)return 0;
+ const a=u.prevPad,n=u.oldFace;
+ const old=(ax-a.x)*n.x+(ay-a.y)*n.y+(az-a.z)*n.z;
+ if(old<-.0015)return 0;
+ const h=u.h,U=h.U,W=h.W,s=(dx*U.x+dy*U.y+dz*U.z)/(h.width+.008),t=(dx*W.x+dy*W.y+dz*W.z)/(h.half+.009);
+ const edge=s*s*s*s+t*t*t*t;
+ // An already embedded hand can preserve a shallower clearance. Do not
+ // eject the entire pad thickness on the first millimetre of motion.
+ return edge>=1?0:Math.max(0,Math.min(r*Math.min(1,1.9*(1-edge)),Math.max(0,old)+.08*Math.max(0,old-d))-d)
 }
 function inkFinish(dt){
  const check=roomEnabled&&(room.length||xrMode==='immersive-ar'&&(fallbackFloor||Ht.floor!==null||Ht.height!==null));
- const bounce=[0,.42,.76][S.bounce],cap=inkGap*.38,kick=(.036+.067*bounce)/dt;
+ const bounce=[0,.42,.76][S.bounce],cap=inkGap*Math.min(.36,dt*22);
+ const a=inkTools[0],b=inkTools[1],A=a.face,B=b.face,dot=A.dot(B);
  let awake=false;
  for(let i=0,j=0;i<S.count;i++,j+=3){
   let dx=inkMove[j],dy=inkMove[j+1],dz=inkMove[j+2],dd=dx*dx+dy*dy+dz*dz;
-  if(!moving[i]&&dd<6.4e-8)continue;
+  if(!moving[i]&&dd<(dt*.0038)**2)continue;
   if(dd>cap*cap){const f=cap/Math.sqrt(dd);dx*=f;dy*=f;dz*=f}
   let x=P[j]+dx,y=P[j+1]+dy,z=P[j+2]+dz;
-  let vx=V[j]+dx*kick+inkMix[j],vy=V[j+1]+dy*kick+inkMix[j+1],vz=V[j+2]+dz*kick+inkMix[j+2];
+  let vx=V[j],vy=V[j+1],vz=V[j+2];
   const ax=prevP[j],ay=prevP[j+1],az=prevP[j+2];
+  if(!inkHold[i]&&(a.barrier||b.barrier)){
+   let pa=a.barrier?inkConstraint(a,x,y,z,ax,ay,az):0;
+   let pb=b.barrier?inkConstraint(b,x,y,z,ax,ay,az):0;
+   if(pa||pb){
+    // Solve both contacts together. If the measured palms overlap, use
+    // their midplane rather than alternating corrections on each frame.
+    if(pa&&pb){
+     if(dot<-.81){pa*=.5;pb*=.5}
+     else if(dot<.93){
+      const aFix=(pa-dot*pb)/(1-dot*dot),bFix=(pb-dot*pa)/(1-dot*dot);
+      if(aFix<0)pa=0;else if(bFix<0)pb=0;else{pa=aFix;pb=bFix}
+     }else if(pa>=pb)pb=0;else pa=0
+    }
+    x+=pa*A.x+pb*B.x;y+=pa*A.y+pb*B.y;z+=pa*A.z+pb*B.z;
+    const va=pa?Math.min(0,vx*A.x+vy*A.y+vz*A.z):0;
+    const vb=pb?Math.min(0,vx*B.x+vy*B.y+vz*B.z):0;
+    vx-=va*A.x+vb*B.x;vy-=va*A.y+vb*B.y;vz-=va*A.z+vb*B.z
+   }
+  }
   if(check&&collide(ax,ay,az,x,y,z)){
    const n=hitNormal,r=inkGap*.44;
    x=hitPoint.x+r*n.x;y=hitPoint.y+r*n.y;z=hitPoint.z+r*n.z;
@@ -2391,33 +2624,90 @@ function inkFinish(dt){
   }
   const speed2=vx*vx+vy*vy+vz*vz;
   if(speed2>25){const f=5/Math.sqrt(speed2);vx*=f;vy*=f;vz*=f}
-  if(!inkHold[i]&&speed2<.00014&&dd<6.4e-8){
+  if(!inkHold[i]&&speed2<.00014&&dd<(dt*.0038)**2&&!(moving[i]===1&&inkRecent[i]>=tot)){
    moving[i]=0;vx=vy=vz=0
-  }else{if(!moving[i]){moving[i]=1;inkRecent[i]=Math.min(inkLastPress+.35,tot+.105)}awake=true}
+  }else{
+   if(!moving[i]){moving[i]=1;inkRecent[i]=Math.min(inkLastPress+.23,tot+.08)}
+   awake=true
+  }
   P[j]=x;P[j+1]=y;P[j+2]=z;V[j]=vx;V[j+1]=vy;V[j+2]=vz
  }
  inkAwake=awake
 }
 function inkFrame(dt){
- dt=Math.min(.035,Math.max(.003,dt));
+ dt=clamp(dt,.003,.035);
  const a=inkHand(inkTools[0],dt),b=inkHand(inkTools[1],dt);
  if(a||b||inkAwake){
-  prevP.set(P);inkPress.fill(0);
-  if(a&&!inkTools[0].type||b&&!inkTools[1].type){
-   inkIndex();for(const u of inkTools)if(u.valid&&!u.type)inkSweep(u)
+  const n=S.count;
+  inkPress.fill(0,0,n);
+  const pushA=a&&!inkTools[0].type,pushB=b&&!inkTools[1].type;
+  if(pushA||pushB){
+   inkIndex();if(pushA)inkSweep(inkTools[0]);if(pushB)inkSweep(inkTools[1])
   }
-  inkArrangeGrips();inkDrive(dt);
-  // Held and drifting grains share their grip velocity field, so the dense
-  // centre needs no pair solve. Only pressure fronts use the grid.
-  if(tot-inkLastPress<.36&&moving.includes(1)){inkIndex();inkPairs(dt)}
-  else{inkMove.fill(0);inkMix.fill(0)}
-  inkFinish(dt);
-  posAttr.needsUpdate=true;
-  if(S.color>=3)inkDirty=true
+  if(inkAwake||inkTools[0].type||inkTools[1].type||inkPress.some(Boolean)){
+   prevP.set(P);inkArrangeGrips();inkDrive(dt);
+   inkMove.fill(0,0,n*3);
+   if(tot-inkLastPress<.235&&moving.includes(1))inkField(dt);
+   inkFinish(dt);posAttr.needsUpdate=true;
+   if(S.color>=3)inkDirty=true
+  }
  }
  if(inkDirty)inkPalette();
  geo.setDrawRange(0,S.count)
 }
+
+// A curved front surface has continuous depth across the bead. It also
+// lets the GPU reject hidden fragments before shading a compressed core.
+// Keep the original points as a fallback on WebGL without instancing.
+function makeInkShell(){
+ if(!renderer.capabilities?.isWebGL2&&!renderer.extensions?.has?.('ANGLE_instanced_arrays'))return null;
+ const shape=new THREE.InstancedBufferGeometry(),verts=[0,0,1],faces=[];
+ for(let ring=1;ring<=2;ring++){
+  const radius=ring===1?.715:1,depth=Math.sqrt(1-radius*radius);
+  for(let k=0;k<ring*6;k++){
+   const angle=Math.PI*2*k/(6*ring);
+   verts.push(radius*Math.cos(angle),radius*Math.sin(angle),depth)
+  }
+ }
+ for(let k=0;k<6;k++){
+  const a=1+k,b=1+(k+1)%6,c=7+2*k,d=c+1,e=7+(2*k+2)%12;
+  faces.push(0,a,b,a,c,d,a,d,b,b,d,e)
+ }
+ // Use the same silhouette with a simpler dome for very dense presets.
+ const full=faces.length;
+ for(let k=0;k<12;k++)faces.push(0,7+k,7+(k+1)%12);
+ shape.setAttribute('position',new THREE.Float32BufferAttribute(verts,3));shape.setIndex(faces);
+ const channel=(key,values,stride)=>{
+  const attr=new THREE.InstancedBufferAttribute(values,stride).setUsage(THREE.DynamicDrawUsage);
+  shape.setAttribute(key,attr);return attr
+ };
+ const xyz=channel('aCenter',P,3),rgb=channel('aPigment',Col,3),size=channel('aDiameter',inkDiam,1);
+ const pigment=new THREE.ShaderMaterial({
+  uniforms:{uSize:mat.uniforms.uSize,uGain:mat.uniforms.uGain},
+  vertexShader:`attribute vec3 aCenter; attribute vec3 aPigment; attribute float aDiameter;
+   uniform float uSize,uGain; varying vec3 vColour;
+   void main(){
+    vec4 c=modelViewMatrix*vec4(aCenter,1.);
+    float radius=.5*uSize*aDiameter*smoothstep(.03,.095,-c.z);
+    c.xyz+=position*radius;
+    gl_Position=projectionMatrix*c;
+    float light=clamp(dot(position,vec3(-.32,.50,.80)),0.,1.);
+    vColour=(aPigment*(.855+.17*light)+.025*light*light)*min(1.16,uGain);
+   }`,
+  fragmentShader:`varying vec3 vColour; void main(){ gl_FragColor=vec4(vColour,1.); }`
+ });
+ const mesh=new THREE.Mesh(shape,pigment);mesh.frustumCulled=false;mesh.visible=false;
+ let lastPos=-1,lastColour=-1,lastSize=-1;
+ mesh.syncInk=()=>{
+  shape.instanceCount=S.count;
+  if(S.count>=8500)shape.setDrawRange(full,36);else shape.setDrawRange(0,full);
+  if(lastPos!==posAttr.version){lastPos=posAttr.version;xyz.updateRange.count=S.count*3;xyz.needsUpdate=true}
+  if(lastColour!==colAttr.version){lastColour=colAttr.version;rgb.updateRange.count=S.count*3;rgb.needsUpdate=true}
+  if(lastSize!==geo.attributes.aSize.version){lastSize=geo.attributes.aSize.version;size.updateRange.count=S.count;size.needsUpdate=true}
+ };
+ scene.add(mesh);return mesh
+}
+const inkShell=makeInkShell();
 
 const inkWhite=new THREE.Color(0xffffff),inkGem=new THREE.Color();
 function inkCuff(h,mark){
@@ -2465,7 +2755,7 @@ inkPanel[10]={l:()=>'Startform',v:()=>S.shape===3?'Kugel':'Herz',a:()=>setShape(
 inkPanel[15]={l:()=>'Hände',v:()=>'Buch',a:()=>openBook(true)};
 const inkFirst=chapters.length;
 chapters.push(
- ['Farbwolke','Leg die Hände seitlich an die Wolke.','Streiche nach unten und forme eine Spitze.','Die Form bleibt auch ohne Hände stehen.'],
+ ['Farbwolke','Drück die Wolke von beiden Seiten.','Streich nach unten für eine Spitze.','Zieh die offenen Hände einfach zurück.'],
  ['Fingerspitzen','Drücke mit einem Finger eine Mulde.','Nimm ein Stück zwischen Finger und Daumen.','Zieh es langsam zu einem Faden.'],
  ['Farbbänder','Schließe eine Faust direkt in der Wolke.','Ziehe zügig und öffne die Hand für einen Wurf.','Zwei Fäuste ziehen ein breites Band.'],
  ['Mondtor','Halte beide Fäuste weit auseinander.','Nach einer Sekunde öffnet sich das Menü.','Mit „Hierher“ holst du die Wolke zurück.']
@@ -2490,7 +2780,9 @@ function wristMenu(dt){
  autoPanel+=dt;if(autoPanel>1&&autoPanel<2){autoPanel=3;placePanel();panelBlock=tot+.35;tone(4)}
 }
 renderer.setAnimationLoop((stamp,frame)=>{
- const dt=Math.max(.001,Math.min(clock.getDelta(),.05));tot+=dt;
+ const rawDelta=clock.getDelta(),xrTick=!!frame&&!element&&Number.isFinite(stamp);
+ const dt=clamp(xrTick&&inkStamp>=0&&stamp>inkStamp?(stamp-inkStamp)*.001:rawDelta,.001,.05);
+ inkStamp=xrTick?stamp:-1;tot+=dt;
  if(bookOpen&&tot>bookTick){bookTick=tot+.054;if(renderer.xr.isPresenting)panelDirty=true;else paintBook($('guide').getContext('2d'))}
  if(!$('intro').hidden&&!renderer.xr.isPresenting){drawSky(tot);return}
  if(renderer.xr.isPresenting){
@@ -2505,11 +2797,12 @@ renderer.setAnimationLoop((stamp,frame)=>{
  const wet=element===1;
  gridWall.visible=desk.active&&wet;floorMark.visible=gridWall.visible&&!review;
  if(floorMark.visible){floorMark.position.set(W.center.x,.003,W.center.z);floorMark.scale.setScalar(.14+W.center.y*.09)}
- points.visible=!review&&!wet;if(!wet||review)sheet.visible=drops.visible=false;
+ points.visible=!review&&!wet&&(!!element||!inkShell);if(inkShell)inkShell.visible=!element&&!review;if(!wet||review)sheet.visible=drops.visible=false;
  if(!review&&!bookOpen){
   if(wet)waterFrame(dt);else if(!element)inkFrame(dt);else{chooseMagic(dt);step(dt,tot)}
   updateWaves();sprayFrame(dt);elementFrame(dt)
  }else{foam.visible=false;for(const w of waves)w.visible=false;if(noteRoom&&tot>untilNote){noteRoom='';panelDirty=true}}
+ if(inkShell?.visible)inkShell.syncInk();
  musicTick();renderer.render(scene,camera)
 });
 resetAll();setElement(0);syncUI();detect().then(waterUI);drawSky(0);
